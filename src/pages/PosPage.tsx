@@ -102,7 +102,7 @@ export default function PosPage() {
       case 'settings':
         return 'Settings';
       default:
-        return 'Store POS';
+        return 'Jumpspark POS';
     }
   }, [view, settings]);
 
@@ -111,7 +111,6 @@ export default function PosPage() {
       view={view}
       onNavigate={setView}
       title={title}
-      logo={settings?.img || ''}
       todaySales={
         hasPerm('perm_transactions')
           ? `${symbol}${todayTotal.toFixed(2)}`
@@ -152,6 +151,7 @@ export default function PosPage() {
           products={products}
           categories={categories}
           symbol={symbol}
+          settings={settings}
           canProducts={hasPerm('perm_products')}
           canCategories={hasPerm('perm_categories')}
           onChanged={loadAll}

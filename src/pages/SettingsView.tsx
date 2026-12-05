@@ -18,7 +18,7 @@ const MODES = [
 ] as const;
 
 export default function SettingsView({ settings, onSaved }: Props) {
-  const { apiInfo, refreshApiInfo, hasPerm } = useAuth();
+  const { apiInfo, refreshApiInfo, hasPerm, user } = useAuth();
   const [form, setForm] = useState({
     app: MODES[0] as string,
     store: '',
@@ -31,6 +31,7 @@ export default function SettingsView({ settings, onSaved }: Props) {
     charge_tax: false,
     footer: '',
     img: '',
+    receipt_width: '58',
     till: '1',
     ip: '',
   });
@@ -38,7 +39,10 @@ export default function SettingsView({ settings, onSaved }: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
-  const [receiptWidth, setReceiptWidth] = useState<58 | 80>(58);
+  const [showHardReset, setShowHardReset] = useState(false);
+  const [resetPhrase, setResetPhrase] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetAcknowledged, setResetAcknowledged] = useState(false);
   const [backups, setBackups] = useState<DatabaseBackup[]>([]);
   const [audit, setAudit] = useState<AuditLog[]>([]);
   const [dataBusy, setDataBusy] = useState(false);
@@ -62,6 +66,30 @@ export default function SettingsView({ settings, onSaved }: Props) {
       setMessage(`Backup created: ${result.name}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create backup');
+    } finally {
+      setDataBusy(false);
+    }
+  };
+
+  const hardResetPos = async () => {
+    if (resetPhrase !== 'RESET ALL POS DATA' || !resetPassword || !resetAcknowledged) return;
+    if (!confirm('Final confirmation: create a safety backup, then permanently clear POS data?')) return;
+    setDataBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.hardResetPos({ confirmation_phrase: resetPhrase, admin_password: resetPassword });
+      setShowHardReset(false);
+      setResetPhrase('');
+      setResetPassword('');
+      setResetAcknowledged(false);
+      setMessage(`${result.message} Safety backup: ${result.backup_name}. Restore it from Data protection if needed.`);
+      const refreshResults = await Promise.allSettled([onSaved(), refreshAdminData()]);
+      if (refreshResults.some((refresh) => refresh.status === 'rejected')) {
+        setError('The reset completed, but some screens could not refresh. Reload the POS to see the reset data.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reset POS data');
     } finally {
       setDataBusy(false);
     }
@@ -134,6 +162,7 @@ export default function SettingsView({ settings, onSaved }: Props) {
         charge_tax: !!s?.charge_tax,
         footer: s?.footer || '',
         img: s?.img || '',
+        receipt_width: String(s?.receipt_width === 80 ? 80 : 58),
         till: String(s?.till || info.till || 1),
         ip: s?.ip || info.serverIp || '',
       });
@@ -178,12 +207,14 @@ export default function SettingsView({ settings, onSaved }: Props) {
   const previewSubtotal = 250;
   const previewTaxRate = form.charge_tax ? Number(form.percentage) || 0 : 0;
   const previewTax = previewSubtotal * previewTaxRate / 100;
+  const receiptWidth: 58 | 80 = form.receipt_width === '80' ? 80 : 58;
   const receiptOptions: ReceiptOptions = {
     items: [{ name: 'Sample item', price: 125, quantity: 2 }],
     symbol: form.symbol || '₱',
     settings: {
       ...form,
       percentage: Number(form.percentage) || 0,
+      receipt_width: receiptWidth,
       till: Number(form.till) || 1,
     },
     subtotal: previewSubtotal,
@@ -283,8 +314,15 @@ export default function SettingsView({ settings, onSaved }: Props) {
             <div><h2>Receipt preview</h2><p>Preview your current store details and tax settings on thermal paper.</p></div>
             <button type="button" className="btn" onClick={() => setShowReceipt(true)}>View receipt</button>
           </div>
+          <div className="field settings-receipt-width">
+            <label>Receipt paper width</label>
+            <select value={form.receipt_width} onChange={(event) => setForm({ ...form, receipt_width: event.target.value })}>
+              <option value="58">58 mm thermal</option>
+              <option value="80">80 mm thermal</option>
+            </select>
+          </div>
           <div className="settings-receipt-summary">
-            <span>Thermal receipt</span><span>58 mm or 80 mm</span><span>Black and white print layout</span>
+            <span>Thermal receipt</span><span>{receiptWidth} mm paper</span><span>Black and white print layout</span>
           </div>
         </section>
       </div>
@@ -310,6 +348,15 @@ export default function SettingsView({ settings, onSaved }: Props) {
         <p className="muted" style={{ marginBottom: 0 }}>Restoring replaces current data with the selected snapshot; the current database is backed up first. Keep a separate copy of backups for protection against device failure.</p>
       </div>
 
+      {user?.id === 1 && <section className="panel settings-danger-zone">
+        <div>
+          <span className="settings-danger-eyebrow">ADMINISTRATOR ONLY</span>
+          <h2>Hard reset POS data</h2>
+          <p>Clear the shop’s records and return store and receipt settings to their defaults. A database backup is created first.</p>
+        </div>
+        <button type="button" className="btn btn-danger" disabled={dataBusy} onClick={() => { setResetPhrase(''); setResetPassword(''); setResetAcknowledged(false); setShowHardReset(true); }}>Review hard reset</button>
+      </section>}
+
       <div className="panel" style={{ padding: '1rem', marginTop: '1rem', overflowX: 'auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <div><h2 style={{ margin: '0 0 0.2rem' }}>Activity log</h2><p className="muted" style={{ margin: 0 }}>Recent successful changes made by signed-in staff.</p></div>
@@ -330,15 +377,52 @@ export default function SettingsView({ settings, onSaved }: Props) {
 
       <Modal title="Receipt preview" open={showReceipt} onClose={() => setShowReceipt(false)} wide>
         <div className="settings-preview-toolbar">
-          <p className="muted">Preview only. Example amounts are not a real transaction.</p>
-          <label className="receipt-width-control">Paper
-            <select value={receiptWidth} onChange={(event) => setReceiptWidth(Number(event.target.value) as 58 | 80)}>
-              <option value={58}>58 mm</option>
-              <option value={80}>80 mm</option>
-            </select>
-          </label>
+          <p className="muted">Preview only. Example amounts are not a real transaction. Paper width: {receiptWidth} mm.</p>
         </div>
         <div className="receipt-preview-paper"><Receipt options={receiptOptions} /></div>
+      </Modal>
+
+      <Modal
+        title="Hard reset POS data"
+        open={showHardReset}
+        onClose={() => { setShowHardReset(false); setResetPhrase(''); setResetPassword(''); setResetAcknowledged(false); }}
+        wide
+        className="hard-reset-modal"
+        footer={<>
+          <button type="button" className="btn" disabled={dataBusy} onClick={() => { setShowHardReset(false); setResetPhrase(''); setResetPassword(''); setResetAcknowledged(false); }}>Cancel</button>
+          <button type="button" className="btn btn-danger" disabled={dataBusy || resetPhrase !== 'RESET ALL POS DATA' || !resetPassword || !resetAcknowledged} onClick={hardResetPos}>{dataBusy ? 'Creating backup and resetting…' : 'Reset all POS data'}</button>
+        </>}
+      >
+        <div className="hard-reset-warning">
+          <strong>This permanently clears POS records.</strong>
+          <p>A safety backup is created first. If needed, restore it from Data protection.</p>
+        </div>
+        <div className="hard-reset-scope">
+          <strong>Will be cleared</strong>
+          <ul>
+            <li>Products, brands, categories, customers, and staff accounts except the primary administrator.</li>
+            <li>Sales, returns, register sessions, cash movements, inventory, suppliers, purchases, transfers, and history.</li>
+            <li>Media library entries and activity history (the reset itself is recorded).</li>
+            <li>Store profile, tax, receipt, and connection settings (returned to first-run defaults).</li>
+          </ul>
+          <strong>Will be kept so you can continue using the POS</strong>
+          <ul>
+            <li>Primary administrator account, application files, and the Main Store location.</li>
+            <li>Uploaded image files remain on disk, but their media library entries and store logo setting are cleared.</li>
+          </ul>
+        </div>
+        <div className="field">
+          <label>Type <strong>RESET ALL POS DATA</strong> to continue</label>
+          <input autoComplete="off" value={resetPhrase} onChange={(event) => setResetPhrase(event.target.value)} />
+        </div>
+        <div className="field">
+          <label>Primary administrator password</label>
+          <input type="password" autoComplete="current-password" value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
+        </div>
+        <label className="hard-reset-acknowledge">
+          <input type="checkbox" checked={resetAcknowledged} onChange={(event) => setResetAcknowledged(event.target.checked)} />
+          I understand that this removes POS records and requires restoring the safety backup to recover them.
+        </label>
       </Modal>
     </div>
   );

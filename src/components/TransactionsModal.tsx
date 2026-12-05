@@ -72,7 +72,7 @@ export default function TransactionsModal({
   const [actionBusy, setActionBusy] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
   const [checkingReceiptStatus, setCheckingReceiptStatus] = useState(false);
-  const [paperWidth, setPaperWidth] = useState<58 | 80>(58);
+  const paperWidth: 58 | 80 = settings?.receipt_width === 80 ? 80 : 58;
 
   const load = async () => {
     setError(null);
@@ -131,6 +131,13 @@ export default function TransactionsModal({
         customer: selected.customer_name,
         subtotal: Number(selected.subtotal) || 0,
         tax: Number(selected.tax) || 0,
+        benefitType: selected.benefit_type || '',
+        beneficiaryName: selected.beneficiary_name || '',
+        beneficiaryId: selected.beneficiary_id || '',
+        scPwdDiscount: Number(selected.sc_pwd_discount) || 0,
+        vatExemptSales: Number(selected.vat_exempt_sales) || 0,
+        vatExemption: Number(selected.vat_exemption) || 0,
+        vatableSales: Number(selected.vatable_sales) || 0,
         discount: Number(selected.discount) || 0,
         total: Number(selected.total) || 0,
         paid: Number(selected.paid) || 0,
@@ -147,6 +154,10 @@ export default function TransactionsModal({
     addressTwo: settings?.address_two, contact: settings?.contact, footer: settings?.footer,
     customer: selected.customer_name, subtotal: Number(selected.subtotal) || 0,
     tax: Number(selected.tax) || 0, discount: Number(selected.discount) || 0,
+    benefitType: selected.benefit_type || '', beneficiaryName: selected.beneficiary_name || '',
+    beneficiaryId: selected.beneficiary_id || '', scPwdDiscount: Number(selected.sc_pwd_discount) || 0,
+    vatExemptSales: Number(selected.vat_exempt_sales) || 0, vatExemption: Number(selected.vat_exemption) || 0,
+    vatableSales: Number(selected.vatable_sales) || 0,
     total: Number(selected.total) || 0, paid: Number(selected.paid) || 0,
     change: Number(selected.change) || 0, paymentType: Number(selected.payment_type) || 1,
     till: Number(selected.till) || 1, cashier: selected.user || '', date: selected.date,
@@ -353,6 +364,7 @@ export default function TransactionsModal({
       {selected && (
         <Modal title={`Sale #${selected.id}`} open onClose={() => setSelected(null)} wide>
           <p className="muted">{new Date(selected.date).toLocaleString()} · {selected.customer_name} · cashier {selected.user} · till {selected.till}</p>
+          {selected.benefit_type && <div className="notice">{selected.benefit_type === 'senior' ? 'Senior Citizen' : 'PWD'} benefit · {selected.beneficiary_name || 'Name not recorded'} · ID: {selected.beneficiary_id || 'Not provided'} · 20% discount: {symbol}{Number(selected.sc_pwd_discount || 0).toFixed(2)}</div>}
           {error && <div className="error">{error}</div>}
           {selected.status === 2 && <div className="notice">Voided by {selected.voided_by || 'staff'} on {selected.voided_at ? new Date(selected.voided_at).toLocaleString() : 'recorded date'}. Refund recorded: {symbol}{Number(selected.void_refund_amount || 0).toFixed(2)}. Reason: {selected.void_reason}</div>}
           {selected.status !== 0 ? (
@@ -360,12 +372,7 @@ export default function TransactionsModal({
               <div className="receipt-preview-header">
                 <div>
                   <strong>Receipt preview</strong>
-                  <label className="receipt-width-control">Paper
-                    <select value={paperWidth} onChange={(event) => setPaperWidth(Number(event.target.value) as 58 | 80)}>
-                      <option value={58}>58 mm</option>
-                      <option value={80}>80 mm</option>
-                    </select>
-                  </label>
+                  <span className="receipt-width-control">{paperWidth} mm · set in Settings</span>
                   <div className={`receipt-status ${receiptStatusFor(selected)}`}>
                     {receiptStatusFor(selected) === 'completed'
                       ? `Printer queue reports completed ${new Date(selected.receipt_print_status_at || selected.receipt_printed_at || '').toLocaleString()}`

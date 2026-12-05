@@ -17,6 +17,10 @@ let backupTimer = null;
 let transactionDepth = 0;
 const MAX_BACKUPS = 30;
 
+export function normalizeBrandName(value) {
+  return String(value ?? '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 function atomicWrite(filePath, data) {
   const tempPath = `${filePath}.tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -251,6 +255,12 @@ export async function initDatabase(filePath) {
       img TEXT NOT NULL DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS brands (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      normalized_name TEXT NOT NULL UNIQUE
+    );
+
     CREATE TABLE IF NOT EXISTS customers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -272,6 +282,7 @@ export async function initDatabase(filePath) {
       charge_tax INTEGER NOT NULL DEFAULT 0,
       footer TEXT NOT NULL DEFAULT '',
       img TEXT NOT NULL DEFAULT '',
+      receipt_width INTEGER NOT NULL DEFAULT 58,
       till INTEGER NOT NULL DEFAULT 1,
       server_ip TEXT NOT NULL DEFAULT '',
       pexels_api_key TEXT NOT NULL DEFAULT ''
@@ -298,6 +309,13 @@ export async function initDatabase(filePath) {
       till INTEGER NOT NULL DEFAULT 1,
       discount REAL NOT NULL DEFAULT 0,
       discount_reason TEXT NOT NULL DEFAULT '',
+      benefit_type TEXT NOT NULL DEFAULT '',
+      beneficiary_name TEXT NOT NULL DEFAULT '',
+      beneficiary_id TEXT NOT NULL DEFAULT '',
+      sc_pwd_discount REAL NOT NULL DEFAULT 0,
+      vat_exempt_sales REAL NOT NULL DEFAULT 0,
+      vat_exemption REAL NOT NULL DEFAULT 0,
+      vatable_sales REAL NOT NULL DEFAULT 0,
       subtotal REAL NOT NULL DEFAULT 0,
       tax REAL NOT NULL DEFAULT 0,
       total REAL NOT NULL DEFAULT 0,
@@ -609,6 +627,22 @@ function migrateSchema() {
 
   const productCols = new Set(db.prepare('PRAGMA table_info(products)').all().map((c) => c.name));
   if (!productCols.has('brand')) db.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
+  db.exec(`CREATE TABLE IF NOT EXISTS brands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    normalized_name TEXT NOT NULL UNIQUE
+  )`);
+  const insertBrand = db.prepare('INSERT OR IGNORE INTO brands (name, normalized_name) VALUES (?, ?)');
+  const findBrand = db.prepare('SELECT name FROM brands WHERE normalized_name = ?');
+  const updateBrand = db.prepare('UPDATE products SET brand = ? WHERE brand = ?');
+  for (const row of db.prepare("SELECT DISTINCT brand FROM products WHERE TRIM(brand) <> ''").all()) {
+    const name = String(row.brand || '').trim();
+    const normalized = normalizeBrandName(name);
+    if (!normalized) continue;
+    insertBrand.run(name, normalized);
+    const canonical = findBrand.get(normalized)?.name || name;
+    updateBrand.run(canonical, row.brand);
+  }
   if (!productCols.has('reorder_level')) db.exec('ALTER TABLE products ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 0');
   if (!productCols.has('archived')) {
     db.exec('ALTER TABLE products ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
@@ -636,11 +670,19 @@ function migrateSchema() {
   if (!names.has('pexels_api_key')) {
     db.exec(`ALTER TABLE settings ADD COLUMN pexels_api_key TEXT NOT NULL DEFAULT ''`);
   }
+  if (!names.has('receipt_width')) db.exec('ALTER TABLE settings ADD COLUMN receipt_width INTEGER NOT NULL DEFAULT 58');
 
   const transactionCols = new Set(
     db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name)
   );
   if (!transactionCols.has('discount_reason')) db.exec("ALTER TABLE transactions ADD COLUMN discount_reason TEXT NOT NULL DEFAULT ''");
+  if (!transactionCols.has('benefit_type')) db.exec("ALTER TABLE transactions ADD COLUMN benefit_type TEXT NOT NULL DEFAULT ''");
+  if (!transactionCols.has('beneficiary_name')) db.exec("ALTER TABLE transactions ADD COLUMN beneficiary_name TEXT NOT NULL DEFAULT ''");
+  if (!transactionCols.has('beneficiary_id')) db.exec("ALTER TABLE transactions ADD COLUMN beneficiary_id TEXT NOT NULL DEFAULT ''");
+  if (!transactionCols.has('sc_pwd_discount')) db.exec('ALTER TABLE transactions ADD COLUMN sc_pwd_discount REAL NOT NULL DEFAULT 0');
+  if (!transactionCols.has('vat_exempt_sales')) db.exec('ALTER TABLE transactions ADD COLUMN vat_exempt_sales REAL NOT NULL DEFAULT 0');
+  if (!transactionCols.has('vat_exemption')) db.exec('ALTER TABLE transactions ADD COLUMN vat_exemption REAL NOT NULL DEFAULT 0');
+  if (!transactionCols.has('vatable_sales')) db.exec('ALTER TABLE transactions ADD COLUMN vatable_sales REAL NOT NULL DEFAULT 0');
   if (!transactionCols.has('voided_at')) {
     db.exec("ALTER TABLE transactions ADD COLUMN voided_at TEXT NOT NULL DEFAULT ''");
   }
@@ -896,6 +938,13 @@ export function mapTransaction(row) {
     register_session_id: Number(row.register_session_id) || 0,
     discount: row.discount,
     discount_reason: row.discount_reason || '',
+    benefit_type: row.benefit_type || '',
+    beneficiary_name: row.beneficiary_name || '',
+    beneficiary_id: row.beneficiary_id || '',
+    sc_pwd_discount: Number(row.sc_pwd_discount) || 0,
+    vat_exempt_sales: Number(row.vat_exempt_sales) || 0,
+    vat_exemption: Number(row.vat_exemption) || 0,
+    vatable_sales: Number(row.vatable_sales) || 0,
     subtotal: row.subtotal,
     tax: row.tax,
     total: row.total,
@@ -936,6 +985,7 @@ export function mapSettings(row) {
       charge_tax: !!row.charge_tax,
       footer: row.footer,
       img: row.img,
+      receipt_width: Number(row.receipt_width) === 80 ? 80 : 58,
       till: row.till,
       ip: row.server_ip,
       pexels_api_key: row.pexels_api_key || '',

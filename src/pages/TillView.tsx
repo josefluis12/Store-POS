@@ -47,6 +47,9 @@ export default function TillView({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [customerId, setCustomerId] = useState('0');
   const [discount, setDiscount] = useState('');
+  const [benefitType, setBenefitType] = useState<'none' | 'senior' | 'pwd'>('none');
+  const [beneficiaryName, setBeneficiaryName] = useState('');
+  const [beneficiaryId, setBeneficiaryId] = useState('');
   const [discountReason, setDiscountReason] = useState('');
   const [approvalUsername, setApprovalUsername] = useState('');
   const [approvalPassword, setApprovalPassword] = useState('');
@@ -57,7 +60,6 @@ export default function TillView({
   const [showPay, setShowPay] = useState(false);
   const [paid, setPaid] = useState('');
   const [paymentType, setPaymentType] = useState(1);
-  const [receiptWidth, setReceiptWidth] = useState<58 | 80>(58);
   const [receipt, setReceipt] = useState('');
   const [receiptDetails, setReceiptDetails] = useState<ReceiptOptions | null>(null);
   const [register, setRegister] = useState<{ session: RegisterSession; summary: RegisterSummary } | null>(null);
@@ -67,6 +69,7 @@ export default function TillView({
 
   const symbol = settings?.symbol || '₱';
   const taxRate = settings?.charge_tax ? Number(settings.percentage) || 0 : 0;
+  const receiptWidth: 58 | 80 = settings?.receipt_width === 80 ? 80 : 58;
   const uploads = getUploadsBase();
   const tillNumber = apiInfo?.till || settings?.till || 1;
 
@@ -135,10 +138,43 @@ export default function TillView({
   }, [tillProducts, query, categoryFilter]);
 
   const subtotal = Math.round(cart.reduce((sum, i) => sum + i.price * i.quantity, 0) * 100) / 100;
-  const afterDiscount = Math.max(0, subtotal - (Number(discount) || 0));
-  const tax = Math.round(afterDiscount * taxRate) / 100;
-  const total = Math.round((afterDiscount + tax) * 100) / 100;
+  const regularDiscount = benefitType === 'none' ? Number(discount) || 0 : 0;
+  const eligibleSubtotal = benefitType === 'none' ? 0 : Math.round(cart.reduce((sum, item) => sum + (item.sc_pwd_eligible ? item.price * item.quantity : 0), 0) * 100) / 100;
+  const statutoryDiscount = benefitType === 'none' ? 0 : Math.round(eligibleSubtotal * 20) / 100;
+  const totalDiscount = regularDiscount + statutoryDiscount;
+  const vatableSales = Math.max(0, subtotal - (benefitType === 'none' ? regularDiscount : eligibleSubtotal));
+  const vatExemption = benefitType !== 'none' && taxRate ? Math.round(eligibleSubtotal * taxRate) / 100 : 0;
+  const tax = Math.round(vatableSales * taxRate) / 100;
+  const total = Math.round((subtotal - totalDiscount + tax) * 100) / 100;
   const itemCount = cart.reduce((sum, i) => sum + i.quantity, 0);
+  const amountTendered = Number(paid) || 0;
+  const changeDue = Math.max(0, Math.round((amountTendered - total) * 100) / 100);
+  const balanceDue = Math.max(0, Math.round((total - amountTendered) * 100) / 100);
+  const paymentReceiptOptions: ReceiptOptions = {
+    items: cart,
+    symbol,
+    settings,
+    customer: customers.find((customer) => String(customer.id) === customerId)?.name || 'Walk-in',
+    subtotal,
+    tax,
+    taxRate,
+    discount: totalDiscount,
+    benefitType: benefitType === 'none' ? '' : benefitType,
+    beneficiaryName: benefitType === 'none' ? '' : beneficiaryName.trim(),
+    beneficiaryId: benefitType === 'none' ? '' : beneficiaryId.trim(),
+    scPwdDiscount: statutoryDiscount,
+    vatExemptSales: eligibleSubtotal,
+    vatExemption,
+    vatableSales,
+    total,
+    paid: amountTendered,
+    change: changeDue,
+    paymentType,
+    till: apiInfo?.till || settings?.till || 1,
+    cashier: user?.fullname || '',
+    date: new Date().toISOString(),
+    widthMm: receiptWidth,
+  };
 
   const stockLabel = (p: Product) => {
     if (!p.stock) return { text: 'No stock limit', className: 'stock-badge' };
@@ -179,9 +215,24 @@ export default function TillView({
           price: Number(product.price),
           quantity: 1,
           stock: available,
+          sc_pwd_eligible: false,
         },
       ];
     });
+  };
+
+  const setItemEligible = (id: number, eligible: boolean) => {
+    setCart((prev) => prev.map((item) => item.id === id ? { ...item, sc_pwd_eligible: eligible } : item));
+  };
+
+  const chooseBenefit = (next: 'none' | 'senior' | 'pwd') => {
+    setBenefitType(next);
+    setDiscount('');
+    setDiscountReason('');
+    setApprovalUsername('');
+    setApprovalPassword('');
+    setCart((items) => items.map((item) => ({ ...item, sc_pwd_eligible: false })));
+    if (next === 'none') { setBeneficiaryName(''); setBeneficiaryId(''); }
   };
 
   const setQty = (id: number, quantity: number) => {
@@ -195,6 +246,9 @@ export default function TillView({
   const clearCart = () => {
     setCart([]);
     setDiscount('');
+    setBenefitType('none');
+    setBeneficiaryName('');
+    setBeneficiaryId('');
     setDiscountReason('');
     setApprovalUsername('');
     setApprovalPassword('');
@@ -241,9 +295,12 @@ export default function TillView({
       user_id: user?._id || 0,
       user: user?.fullname || '',
       till: apiInfo?.till || settings?.till || 1,
-      discount: Number(discount) || 0,
-      discount_reason: discount > 0 ? discountReason.trim() : '',
-      ...(Number(discount) > 0 && !hasPerm('perm_discounts') ? { approval: { username: approvalUsername, password: approvalPassword } } : {}),
+      discount: regularDiscount,
+      discount_reason: regularDiscount > 0 ? discountReason.trim() : '',
+      benefit_type: benefitType === 'none' ? '' : benefitType,
+      beneficiary_name: benefitType === 'none' ? '' : beneficiaryName.trim(),
+      beneficiary_id: benefitType === 'none' ? '' : beneficiaryId.trim(),
+      ...(regularDiscount > 0 && !hasPerm('perm_discounts') ? { approval: { username: approvalUsername, password: approvalPassword } } : {}),
       subtotal,
       tax,
       total,
@@ -278,6 +335,14 @@ export default function TillView({
       setError('Open this till’s register before taking payment');
       return;
     }
+    if (benefitType !== 'none' && !beneficiaryName.trim()) {
+      setError('Enter the Senior Citizen or PWD name');
+      return;
+    }
+    if (benefitType !== 'none' && eligibleSubtotal <= 0) {
+      setError('Mark a qualifying cart item for the Senior/PWD benefit, or choose “No statutory benefit” to continue without it');
+      return;
+    }
     // Cash starts empty so the numpad builds the tendered amount (not appends to total).
     setPaid('');
     setPaymentType(1);
@@ -301,6 +366,14 @@ export default function TillView({
       setError('Open this till’s register before completing a sale');
       return;
     }
+    if (benefitType !== 'none' && !beneficiaryName.trim()) {
+      setError('Enter the Senior Citizen or PWD name');
+      return;
+    }
+    if (benefitType !== 'none' && eligibleSubtotal <= 0) {
+      setError('Mark at least one qualifying item for the Senior/PWD benefit');
+      return;
+    }
     const paidNum = parseFloat(paid) || 0;
     if (paidNum + 0.0001 < total) {
       setError('Amount tendered is less than total');
@@ -316,7 +389,14 @@ export default function TillView({
       subtotal,
       tax,
       taxRate,
-      discount: Number(discount) || 0,
+      discount: totalDiscount,
+      benefitType: benefitType === 'none' ? '' : benefitType,
+      beneficiaryName: benefitType === 'none' ? '' : beneficiaryName.trim(),
+      beneficiaryId: benefitType === 'none' ? '' : beneficiaryId.trim(),
+      scPwdDiscount: statutoryDiscount,
+      vatExemptSales: eligibleSubtotal,
+      vatExemption,
+      vatableSales,
       total,
       paid: paidNum,
       change: changeAmt,
@@ -329,7 +409,9 @@ export default function TillView({
     const receiptText = buildReceiptText({
       items: cart, symbol, store: settings?.store, addressOne: settings?.address_one,
       addressTwo: settings?.address_two, contact: settings?.contact, footer: settings?.footer,
-      customer: body.customer_name, subtotal, tax, taxRate, discount: Number(discount) || 0,
+      customer: body.customer_name, subtotal, tax, taxRate, discount: totalDiscount,
+      benefitType: benefitType === 'none' ? '' : benefitType, beneficiaryName: beneficiaryName.trim(), beneficiaryId: beneficiaryId.trim(),
+      scPwdDiscount: statutoryDiscount, vatExemptSales: eligibleSubtotal, vatExemption, vatableSales,
       total, paid: paidNum, change: changeAmt, paymentType,
       till: apiInfo?.till || settings?.till || 1, cashier: user?.fullname || '', date: body.date,
     });
@@ -382,7 +464,10 @@ export default function TillView({
   const restoreHold = (order: Transaction) => {
     setCart(order.items || []);
     setCustomerId(String(order.customer || '0'));
-    setDiscount(order.discount ? String(order.discount) : '');
+    setBenefitType(order.benefit_type || 'none');
+    setBeneficiaryName(order.beneficiary_name || '');
+    setBeneficiaryId(order.beneficiary_id || '');
+    setDiscount(order.benefit_type ? '' : order.discount ? String(order.discount) : '');
     setActiveHoldId(order.id);
     setShowHolds(false);
     scanRef.current?.focus();
@@ -510,6 +595,10 @@ export default function TillView({
                     {symbol}
                     {item.price.toFixed(2)} each
                   </div>
+                  {benefitType !== 'none' && <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.35rem', fontSize: '0.78rem' }}>
+                    <input type="checkbox" checked={!!item.sc_pwd_eligible} onChange={(event) => setItemEligible(item.id, event.target.checked)} />
+                    Qualifies for 20% discount and VAT exemption
+                  </label>}
                 </div>
                 <div className="qty">
                   <button type="button" onClick={() => setQty(item.id, item.quantity - 1)}>
@@ -533,6 +622,26 @@ export default function TillView({
 
           <div className="totals">
             <div className="field" style={{ marginBottom: 0 }}>
+              <label>Senior Citizen / PWD benefit</label>
+              <select value={benefitType} onChange={(event) => chooseBenefit(event.target.value as typeof benefitType)}>
+                <option value="none">No statutory benefit</option>
+                <option value="senior">Senior Citizen · 20%</option>
+                <option value="pwd">PWD · 20%</option>
+              </select>
+            </div>
+            {benefitType !== 'none' && <>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>{benefitType === 'senior' ? 'Senior Citizen name' : 'PWD name'}</label>
+                <input value={beneficiaryName} onChange={(event) => setBeneficiaryName(event.target.value)} placeholder="Name on the ID" />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>{benefitType === 'senior' ? 'OSCA / government ID number' : 'PWD ID number'} <span className="muted">(optional)</span></label>
+                <input value={beneficiaryId} onChange={(event) => setBeneficiaryId(event.target.value)} placeholder="ID number" />
+                <small className="muted">BIR sales records call for the ID number; this field is optional in this POS.</small>
+              </div>
+              <div className="notice" style={{ marginTop: '0.25rem' }}>Mark only goods/services covered by the benefit and for the beneficiary’s personal and exclusive use.</div>
+            </>}
+            <div className="field" style={{ marginBottom: 0 }}>
               <label>Discount ({symbol})</label>
               <input
                 type="number"
@@ -540,9 +649,11 @@ export default function TillView({
                 step="0.01"
                 value={discount}
                 onChange={(e) => setDiscount(e.target.value)}
+                disabled={benefitType !== 'none'}
+                placeholder={benefitType !== 'none' ? 'Cannot combine discounts' : undefined}
               />
             </div>
-            {discount > 0 && !hasPerm('perm_discounts') && (
+            {regularDiscount > 0 && !hasPerm('perm_discounts') && (
               <div className="notice" style={{ marginTop: '0.5rem' }}>
                 Manager approval is required for this discount.
                 <div className="field" style={{ marginTop: '0.5rem' }}>
@@ -555,7 +666,7 @@ export default function TillView({
                 </div>
               </div>
             )}
-            {discount > 0 && (
+            {regularDiscount > 0 && (
               <div className="field" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
                 <label>Discount reason (optional)</label>
                 <input value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} placeholder="Promotion, service recovery…" />
@@ -570,9 +681,15 @@ export default function TillView({
                 {subtotal.toFixed(2)}
               </span>
             </div>
+            {benefitType !== 'none' && <>
+              <div className="row"><span>VAT-exempt sales</span><span>{symbol}{eligibleSubtotal.toFixed(2)}</span></div>
+              <div className="row"><span>{benefitType === 'senior' ? 'Senior Citizen' : 'PWD'} discount (20%)</span><span>−{symbol}{statutoryDiscount.toFixed(2)}</span></div>
+              <div className="row"><span>VATable sales (before VAT)</span><span>{symbol}{vatableSales.toFixed(2)}</span></div>
+            </>}
+            {regularDiscount > 0 && <div className="row"><span>Discount</span><span>−{symbol}{regularDiscount.toFixed(2)}</span></div>}
             {!!taxRate && (
               <div className="row">
-                <span>Tax {taxRate}%</span>
+                <span>{benefitType !== 'none' ? `VAT ${taxRate}% on taxable items` : `Tax ${taxRate}%`}</span>
                 <span>
                   {symbol}
                   {tax.toFixed(2)}
@@ -617,7 +734,8 @@ export default function TillView({
         title="Payment"
         open={showPay}
         onClose={() => setShowPay(false)}
-        compact
+        wide
+        className="payment-modal"
         footer={
           <>
             <button type="button" className="btn" onClick={() => setShowPay(false)}>
@@ -629,53 +747,69 @@ export default function TillView({
           </>
         }
       >
-        <div className="field">
-          <label>Method</label>
-          <select
-            value={paymentType}
-            onChange={(e) => {
-              const type = Number(e.target.value);
-              setPaymentType(type);
-              if (type === 3) setPaid(total.toFixed(2));
-              else setPaid('');
-            }}
-          >
-            <option value={1}>Cash</option>
-            <option value={3}>Card</option>
-          </select>
+        <div className="payment-layout">
+          <div className="payment-controls">
+            <div className="field">
+              <label>Method</label>
+              <select
+                value={paymentType}
+                onChange={(e) => {
+                  const type = Number(e.target.value);
+                  setPaymentType(type);
+                  if (type === 3) setPaid(total.toFixed(2));
+                  else setPaid('');
+                }}
+              >
+                <option value={1}>Cash</option>
+                <option value={3}>Card</option>
+              </select>
+            </div>
+            <div className="pay-due">
+              Due {symbol}
+              {total.toFixed(2)}
+            </div>
+            <div className="field">
+              <label>Tendered</label>
+              <input
+                value={paid}
+                onChange={(e) => setPaid(sanitizeTendered(e.target.value))}
+                placeholder={paymentType === 1 ? 'Enter amount received' : total.toFixed(2)}
+                inputMode="decimal"
+                autoFocus
+                readOnly={paymentType === 3}
+              />
+            </div>
+            {paymentType === 1 && (
+              <PaymentPad value={paid} onChange={setPaid} due={total} symbol={symbol} />
+            )}
+            <div className="payment-breakdown" aria-live="polite">
+              <div className="payment-breakdown-row">
+                <span>Amount due</span><strong>{symbol}{total.toFixed(2)}</strong>
+              </div>
+              <div className="payment-breakdown-row">
+                <span>Amount received</span><strong>{symbol}{amountTendered.toFixed(2)}</strong>
+              </div>
+              {balanceDue > 0 ? (
+                <div className="payment-breakdown-row balance-due">
+                  <span>Balance due</span><strong>{symbol}{balanceDue.toFixed(2)}</strong>
+                </div>
+              ) : (
+                <div className="payment-breakdown-row change-due">
+                  <span>Change due</span><strong>{symbol}{changeDue.toFixed(2)}</strong>
+                </div>
+              )}
+            </div>
+          </div>
+          <aside className="payment-preview">
+            <div className="payment-preview-heading">
+              <strong>Receipt preview</strong>
+              <span>{receiptWidth} mm · set in Settings</span>
+            </div>
+            <div className="payment-preview-paper">
+              <Receipt options={paymentReceiptOptions} />
+            </div>
+          </aside>
         </div>
-        <div className="field">
-          <label>Receipt paper</label>
-          <select value={receiptWidth} onChange={(event) => setReceiptWidth(Number(event.target.value) as 58 | 80)}>
-            <option value={58}>58 mm thermal</option>
-            <option value={80}>80 mm thermal</option>
-          </select>
-        </div>
-        <div className="pay-due">
-          Due {symbol}
-          {total.toFixed(2)}
-        </div>
-        <div className="field">
-          <label>Tendered</label>
-          <input
-            value={paid}
-            onChange={(e) => setPaid(sanitizeTendered(e.target.value))}
-            placeholder={paymentType === 1 ? 'Enter amount received' : total.toFixed(2)}
-            inputMode="decimal"
-            autoFocus
-            readOnly={paymentType === 3}
-          />
-        </div>
-        {paymentType === 1 && (
-          <PaymentPad value={paid} onChange={setPaid} due={total} symbol={symbol} />
-        )}
-        <p className="pay-change">
-          {(parseFloat(paid) || 0) + 0.0001 < total ? 'Still due' : 'Change'}{' '}
-          <strong>
-            {symbol}
-            {Math.abs((parseFloat(paid) || 0) - total).toFixed(2)}
-          </strong>
-        </p>
       </Modal>
 
       <Modal title="Held sales" open={showHolds} onClose={() => setShowHolds(false)} wide>

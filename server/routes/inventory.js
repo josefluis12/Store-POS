@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
-import { getDb, mapProduct } from '../db.js';
+import { getDb, mapProduct, normalizeBrandName } from '../db.js';
 import { requirePerm } from '../auth.js';
 
 function productHistoryIds(db) {
@@ -37,8 +37,64 @@ function productDocumentIds(db) {
   return ids;
 }
 
+function editDistance(a, b) {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  const row = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= right.length; j += 1) {
+      const old = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (left[i - 1] === right[j - 1] ? 0 : 1));
+      previous = old;
+    }
+  }
+  return row[right.length];
+}
+
+function findSimilarBrands(db, normalized) {
+  return db.prepare('SELECT id, name, normalized_name FROM brands ORDER BY name').all()
+    .map((brand) => {
+      const shortLength = Math.min(normalized.length, brand.normalized_name.length);
+      const longest = Math.max(normalized.length, brand.normalized_name.length);
+      const score = longest ? 1 - editDistance(normalized, brand.normalized_name) / longest : 0;
+      const contains = shortLength >= 4 && (normalized.includes(brand.normalized_name) || brand.normalized_name.includes(normalized));
+      return { id: brand.id, name: brand.name, score, similar: score >= 0.76 || contains };
+    })
+    .filter((brand) => brand.similar)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ id, name, score }) => ({ id, name, score: Math.round(score * 100) }));
+}
+
 export default function inventoryRouter(uploadsPath) {
   const router = Router();
+
+  router.get('/brands', requirePerm('perm_products'), (_req, res) => {
+    res.json(getDb().prepare('SELECT id, name FROM brands ORDER BY name').all());
+  });
+
+  router.post('/brands', requirePerm('perm_products'), (req, res) => {
+    const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ');
+    const normalized = normalizeBrandName(name);
+    if (!name || !normalized) return res.status(400).json({ error: 'Enter a brand name with letters or numbers' });
+    const db = getDb();
+    const existing = db.prepare('SELECT id, name FROM brands WHERE normalized_name = ?').get(normalized);
+    if (existing) return res.json({ brand: existing, warning: false, created: false });
+    const similar = findSimilarBrands(db, normalized);
+    if (similar.length && req.body?.allowSimilar !== true) {
+      return res.json({ brand: null, warning: true, created: false, similar });
+    }
+    try {
+      const result = db.prepare('INSERT INTO brands (name, normalized_name) VALUES (?, ?)').run(name, normalized);
+      return res.status(201).json({ brand: db.prepare('SELECT id, name FROM brands WHERE id = ?').get(result.lastInsertRowid), warning: false, created: true });
+    } catch {
+      const duplicate = db.prepare('SELECT id, name FROM brands WHERE normalized_name = ?').get(normalized);
+      if (duplicate) return res.json({ brand: duplicate, warning: false, created: false });
+      return res.status(500).json({ error: 'Could not add brand' });
+    }
+  });
 
   const recordMovement = (db, product, changeQty, quantityAfter, reason, referenceType, referenceId, user, unitCost, valueChange, locationId = 1) => {
     if (!changeQty && !valueChange && referenceType !== 'opening') return;
@@ -438,7 +494,12 @@ export default function inventoryRouter(uploadsPath) {
       if (!Number.isInteger(reorderLevel) || reorderLevel < 0) return res.status(400).json({ error: 'Reorder level must be a whole number zero or greater' });
       const sku = String(body.sku || '').trim();
       const barcode = String(body.barcode || '').trim();
-      const brand = String(body.brand || '').trim();
+      const brandInput = String(body.brand || '').trim();
+      const brandRecord = brandInput
+        ? getDb().prepare('SELECT name FROM brands WHERE normalized_name = ?').get(normalizeBrandName(brandInput))
+        : null;
+      if (brandInput && !brandRecord) return res.status(400).json({ error: 'Choose a brand from the list or add it first' });
+      const brand = brandRecord?.name || '';
       const existingCode = getDb().prepare('SELECT id FROM products WHERE (sku = ? AND sku <> \'\') OR (barcode = ? AND barcode <> \'\')').get(sku, barcode);
       if (existingCode && Number(existingCode.id) !== Number(body.id || 0)) return res.status(409).json({ error: 'SKU or barcode is already assigned to another product' });
 

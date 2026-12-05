@@ -95,14 +95,16 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
       const row = categoryTotals.get(category);
       const quantity = Number(item.quantity) || 0;
       row.units_sold += quantity;
-      row.sales += (Number(item.price) || 0) * quantity * factor;
+      const lineGross = (Number(item.price) || 0) * quantity;
+      const lineSales = item.discount_amount != null ? lineGross - (Number(item.discount_amount) || 0) : lineGross * factor;
+      row.sales += lineSales;
       row.cost += (Number(item.cost_price ?? product?.cost_price) || 0) * quantity;
 
       const brand = String(item.brand ?? product?.brand ?? '').trim() || 'Unbranded';
       if (!brandTotals.has(brand)) brandTotals.set(brand, { brand, units_sold: 0, sales: 0, cost: 0 });
       const brandRow = brandTotals.get(brand);
       brandRow.units_sold += quantity;
-      brandRow.sales += (Number(item.price) || 0) * quantity * factor;
+      brandRow.sales += lineSales;
       brandRow.cost += (Number(item.cost_price ?? product?.cost_price) || 0) * quantity;
     }
   }
@@ -152,7 +154,8 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
   });
 
   let discountsSql = `SELECT t.id AS sale_id, t.date, t.user_name AS cashier, t.till, l.name AS location,
-      t.subtotal, t.discount, t.discount_reason, t.total, t.customer_name
+      t.subtotal, t.discount, t.discount_reason, t.benefit_type, t.beneficiary_name, t.beneficiary_id, t.sc_pwd_discount,
+      t.vat_exempt_sales, t.vat_exemption, t.vatable_sales, t.total, t.customer_name
     FROM transactions t LEFT JOIN locations l ON l.id = t.location_id
     WHERE t.status = 1 AND t.discount > 0 AND t.date >= ? AND t.date <= ?`;
   const discountParams = [range.start, range.end];

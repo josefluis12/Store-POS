@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, Category, InventoryMovement, InventoryTransfer, Location, Product, PurchaseOrder, Supplier, getUploadsBase } from '../api/client';
+import { api, Brand, Category, InventoryMovement, InventoryTransfer, Location, Product, PurchaseOrder, Settings, Supplier, getUploadsBase } from '../api/client';
 import PhotoPicker from '../components/PhotoPicker';
 import Modal from '../components/Modal';
 import SearchableSelect, { type SearchableOption } from '../components/SearchableSelect';
@@ -8,6 +8,7 @@ type Props = {
   products: Product[];
   categories: Category[];
   symbol: string;
+  settings: Settings | null;
   canProducts: boolean;
   canCategories: boolean;
   onChanged: () => Promise<void>;
@@ -18,6 +19,7 @@ const emptyProduct = {
   name: '',
   brand: '',
   price: '',
+  priceWithVat: '',
   reorderLevel: '0',
   sku: '',
   barcode: '',
@@ -30,6 +32,7 @@ export default function CatalogView({
   products,
   categories,
   symbol,
+  settings,
   canProducts,
   canCategories,
   onChanged,
@@ -43,7 +46,9 @@ export default function CatalogView({
   const [list, setList] = useState(products);
   const [movementProducts, setMovementProducts] = useState(products);
   const [cats, setCats] = useState(categories);
+  const [brands, setBrands] = useState<Brand[]>([]);
   const [form, setForm] = useState(emptyProduct);
+  const [brandWarning, setBrandWarning] = useState<{ name: string; similar: { id: number; name: string; score: number }[] } | null>(null);
   const [catName, setCatName] = useState('');
   const [editCatId, setEditCatId] = useState<number | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -51,6 +56,7 @@ export default function CatalogView({
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [brandBusy, setBrandBusy] = useState(false);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [movementForm, setMovementForm] = useState({ productId: '', type: 'adjust' as 'adjust' | 'remove' | 'opening', quantity: '', reason: '', removalReason: '', unitCost: '' });
   const [productSearch, setProductSearch] = useState('');
@@ -78,6 +84,9 @@ export default function CatalogView({
   const [poLines, setPoLines] = useState<{ product_id: number; quantity: number; unit_cost: number; name: string }[]>([]);
   const [directReceipt, setDirectReceipt] = useState({ supplierId: '', productId: '', quantity: '1', unitCost: '', reference: '' });
   const uploads = getUploadsBase();
+  const taxRate = settings?.charge_tax ? Math.max(0, Number(settings.percentage) || 0) : 0;
+  const taxFactor = 1 + taxRate / 100;
+  const taxLabel = settings?.tax?.trim() || 'VAT';
   const selectedMovementProduct = list.find((product) => product.id === Number(movementForm.productId));
   const selectedLocationProduct = movementProducts.find((product) => product.id === Number(movementForm.productId));
   const trackedProducts = list.filter((product) => product.stock && !product.archived);
@@ -103,6 +112,49 @@ export default function CatalogView({
     label: category.name,
     searchText: String(category.id),
   }));
+  const brandOptions: SearchableOption[] = brands.map((brand) => ({ value: brand.name, label: brand.name }));
+
+  const updateProductPrice = (raw: string, inputIncludesVat: boolean) => {
+    if (!raw.trim()) {
+      setForm((current) => ({ ...current, price: '', priceWithVat: '' }));
+      return;
+    }
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount < 0) return;
+    const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+    const basePrice = inputIncludesVat ? roundMoney(amount / taxFactor) : roundMoney(amount);
+    const vatPrice = roundMoney(basePrice * taxFactor);
+    setForm((current) => ({
+      ...current,
+      price: inputIncludesVat ? basePrice.toFixed(2) : raw,
+      priceWithVat: inputIncludesVat ? raw : vatPrice.toFixed(2),
+    }));
+  };
+
+  const saveBrand = async (name: string, allowSimilar = false) => {
+    setBrandBusy(true);
+    setError(null);
+    try {
+      const result = await api.createBrand({ name, ...(allowSimilar ? { allowSimilar: true } : {}) });
+      if (result.warning) {
+        setBrandWarning({ name, similar: result.similar || [] });
+        return;
+      }
+      if (result.brand) {
+        setBrands(await api.getBrands());
+        setForm((current) => ({ ...current, brand: result.brand!.name }));
+        setBrandWarning(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add brand');
+    } finally {
+      setBrandBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (canProducts) api.getBrands().then(setBrands).catch((err) => setError(err.message));
+  }, [canProducts]);
   useEffect(() => {
     api.getProducts(movementLocationId).then(setMovementProducts).catch((err) => setError(err.message));
   }, [movementLocationId]);
@@ -392,11 +444,13 @@ export default function CatalogView({
   };
 
   const editProduct = (p: Product) => {
+    setBrandWarning(null);
     setForm({
       id: String(p.id),
       name: p.name,
       brand: p.brand || '',
       price: String(p.price),
+      priceWithVat: (Math.round((Number(p.price) * taxFactor + Number.EPSILON) * 100) / 100).toFixed(2),
       reorderLevel: String(p.reorder_level || 0),
       sku: p.sku || '',
       barcode: p.barcode || '',
@@ -563,7 +617,7 @@ export default function CatalogView({
           </div>
           <div className="purchasing-view-actions">
             {tab === 'products' && selected.length > 0 && <button type="button" className="btn btn-danger" disabled={busy} onClick={bulkDelete}>Remove selected ({selected.length})</button>}
-            {tab === 'products' && <button type="button" className="btn btn-primary" onClick={() => { setForm(emptyProduct); setError(null); setCatalogModal('product'); }}>+ Add product</button>}
+            {tab === 'products' && <button type="button" className="btn btn-primary" onClick={() => { setForm(emptyProduct); setBrandWarning(null); setError(null); setCatalogModal('product'); }}>+ Add product</button>}
             {tab === 'categories' && <button type="button" className="btn btn-primary" onClick={() => { setEditCatId(null); setCatName(''); setError(null); setCatalogModal('category'); }}>+ Add category</button>}
             {tab === 'inventory' && <button type="button" className="btn btn-primary" onClick={() => { setMovementForm({ productId: '', type: 'adjust', quantity: '', reason: '', removalReason: '', unitCost: '' }); setProductSearch(''); setShowProductOptions(false); setError(null); setCatalogModal('stock'); }}>+ Record stock change</button>}
           </div>
@@ -577,7 +631,7 @@ export default function CatalogView({
 
       {tab === 'products' && canProducts && (
         <div className="catalog-content">
-          <Modal title={form.id ? 'Edit product' : 'Add product'} open={catalogModal === 'product'} onClose={() => { setCatalogModal(null); setForm(emptyProduct); setError(null); }} wide>
+          <Modal title={form.id ? 'Edit product' : 'Add product'} open={catalogModal === 'product'} onClose={() => { setCatalogModal(null); setForm(emptyProduct); setBrandWarning(null); setError(null); }} wide>
             {catalogModalError}
             <div className="field">
               <label>Name</label>
@@ -588,18 +642,48 @@ export default function CatalogView({
             </div>
             <div className="field">
               <label>Brand <span className="muted">(optional)</span></label>
-              <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Product brand" />
-            </div>
-            <div className="field">
-              <label>Price</label>
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                value={form.price}
-                onChange={(e) => setForm({ ...form, price: e.target.value })}
+              <SearchableSelect
+                value={form.brand}
+                options={brandOptions}
+                onChange={(brand) => { setForm({ ...form, brand }); setBrandWarning(null); }}
+                placeholder="Search brands or leave blank"
+                ariaLabel="Search product brands"
+                emptyMessage="No matching brands."
+                disabled={brandBusy}
+                onCreateOption={(name) => void saveBrand(name)}
+                createOptionLabel={(name) => `Add brand “${name}”`}
               />
+              {brandWarning && <div className="notice" role="alert" style={{ marginTop: '0.5rem' }}>
+                <strong>Similar brand names found.</strong> Check whether one already exists before adding “{brandWarning.name}”.
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                  {brandWarning.similar.map((brand) => <button key={brand.id} type="button" className="btn" onClick={() => { setForm((current) => ({ ...current, brand: brand.name })); setBrandWarning(null); }}>{brand.name} ({brand.score}% similar)</button>)}
+                  <button type="button" className="btn" disabled={brandBusy} onClick={() => void saveBrand(brandWarning.name, true)}>{brandBusy ? 'Adding…' : 'Add anyway'}</button>
+                </div>
+              </div>}
             </div>
+            <div className="price-entry-grid">
+              <div className="field">
+                <label>Price before {taxLabel}</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={form.price}
+                  onChange={(event) => updateProductPrice(event.target.value, false)}
+                />
+              </div>
+              <div className="field">
+                <label>Price incl. {taxLabel} {taxRate > 0 ? `(${taxRate}%)` : '(tax disabled)'}</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={form.priceWithVat}
+                  onChange={(event) => updateProductPrice(event.target.value, true)}
+                />
+              </div>
+            </div>
+            <small className="muted price-entry-help">Edit either amount. The other updates automatically; the till uses the pre-tax price and adds tax when configured.</small>
             <div className="field">
               <label>Reorder alert when stock is at or below</label>
               <input type="number" min={0} step={1} value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })} />
@@ -639,7 +723,7 @@ export default function CatalogView({
               onChange={(img) => setForm({ ...form, img })}
               suggestedQuery={form.name || form.category}
             />
-            <div className="catalog-modal-submit"><button type="button" className="btn btn-primary" disabled={busy} onClick={saveProduct}>{busy ? 'Saving…' : `${form.id ? 'Update' : 'Add'} product`}</button></div>
+            <div className="catalog-modal-submit"><button type="button" className="btn btn-primary" disabled={busy || brandBusy} onClick={saveProduct}>{busy ? 'Saving…' : `${form.id ? 'Update' : 'Add'} product`}</button></div>
           </Modal>
 
           <div className="panel catalog-table-panel" style={{ padding: '1rem' }}>
@@ -668,7 +752,7 @@ export default function CatalogView({
                   <th>Name</th>
                   <th>Brand</th>
                   <th>SKU / Barcode</th>
-                  <th>Price</th>
+                  <th>Price before tax</th>
                   <th>Average cost</th>
                   <th>Unit profit</th>
                   <th>Stock</th>

@@ -85,18 +85,65 @@ function buildSaleItems(requestedItems, db) {
       stock: Number(product.stock) || 0,
       cost_price: Number(product.cost_price) || 0,
       cost_recorded: Boolean(product.cost_initialized),
+      sc_pwd_eligible: item.sc_pwd_eligible === true,
     };
   });
 }
 
-function saleTotals(items, discountInput, db) {
+function allocateAmount(amount, weights) {
+  const cents = Math.round((Number(amount) || 0) * 100);
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  if (!cents || !totalWeight) return weights.map(() => 0);
+  const shares = weights.map((weight) => (cents * weight) / totalWeight);
+  const allocated = shares.map(Math.floor);
+  let remainder = cents - allocated.reduce((sum, share) => sum + share, 0);
+  const order = shares.map((share, index) => ({ index, fraction: share - allocated[index] }))
+    .sort((a, b) => b.fraction - a.fraction);
+  for (let index = 0; index < remainder; index += 1) allocated[order[index % order.length].index] += 1;
+  return allocated.map((share) => share / 100);
+}
+
+function saleTotals(items, discountInput, db, benefit = {}) {
   const subtotal = Math.round(items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
-  const discount = Number(discountInput);
+  const benefitType = String(benefit.type || '');
+  if (!['', 'senior', 'pwd'].includes(benefitType)) throw new Error('Choose Senior Citizen, PWD, or no statutory benefit');
+  const eligibleSubtotal = Math.round(items.reduce((sum, item) => sum + (item.sc_pwd_eligible ? item.price * item.quantity : 0), 0) * 100) / 100;
+  if (!benefitType && items.some((item) => item.sc_pwd_eligible)) throw new Error('Choose a Senior Citizen or PWD benefit for eligible items');
+  if (benefitType && Number(discountInput) > 0) throw new Error('A statutory Senior/PWD discount cannot be combined with another discount');
+  if (benefitType && !String(benefit.name || '').trim()) throw new Error('Enter the Senior Citizen or PWD name');
+  if (benefitType && eligibleSubtotal <= 0) throw new Error('Mark at least one qualifying item for the Senior/PWD benefit');
+  const discount = benefitType ? Math.round(eligibleSubtotal * 20) / 100 : Number(discountInput);
   if (!Number.isFinite(discount) || discount < 0 || discount > subtotal) throw new Error('Discount must be between zero and the subtotal');
   const settings = db.prepare('SELECT percentage, charge_tax FROM settings WHERE id = 1').get();
-  const afterDiscount = subtotal - discount;
-  const tax = Number(settings?.charge_tax) ? Math.round(afterDiscount * (Number(settings?.percentage) || 0)) / 100 : 0;
-  return { subtotal, discount: Math.round(discount * 100) / 100, tax, total: Math.round((afterDiscount + tax) * 100) / 100 };
+  const taxRate = Number(settings?.charge_tax) ? Number(settings?.percentage) || 0 : 0;
+  const vatableSales = Math.round((benefitType ? subtotal - eligibleSubtotal : subtotal - discount) * 100) / 100;
+  const tax = taxRate ? Math.round(vatableSales * taxRate) / 100 : 0;
+  const vatExemption = benefitType && taxRate ? Math.round(eligibleSubtotal * taxRate) / 100 : 0;
+  const lineDiscounts = benefitType
+    ? allocateAmount(discount, items.map((item) => item.sc_pwd_eligible ? item.price * item.quantity : 0))
+    : allocateAmount(discount, items.map((item) => item.price * item.quantity));
+  const lineTaxes = allocateAmount(tax, items.map((item) => benefitType && item.sc_pwd_eligible ? 0 : item.price * item.quantity));
+  const detailedItems = items.map((item, index) => {
+    const gross = item.price * item.quantity;
+    const lineDiscount = lineDiscounts[index];
+    const lineTax = lineTaxes[index];
+    return { ...item, discount_amount: lineDiscount, vat_amount: lineTax, line_total: Math.round((gross - lineDiscount + lineTax) * 100) / 100 };
+  });
+  const total = Math.round((subtotal - discount + tax) * 100) / 100;
+  return {
+    items: detailedItems,
+    subtotal,
+    discount: Math.round(discount * 100) / 100,
+    benefit_type: benefitType,
+    beneficiary_name: benefitType ? String(benefit.name || '').trim() : '',
+    beneficiary_id: benefitType ? String(benefit.id || '').trim() : '',
+    sc_pwd_discount: benefitType ? Math.round(discount * 100) / 100 : 0,
+    vat_exempt_sales: benefitType ? eligibleSubtotal : 0,
+    vat_exemption: vatExemption,
+    vatable_sales: vatableSales,
+    tax,
+    total,
+  };
 }
 
 function assertStockAvailable(items, db, locationId = 1, excludeHoldId = 0) {
@@ -151,8 +198,8 @@ router.get('/transactions/export.csv', requirePerm('perm_transactions'), (_req, 
     FROM transactions t LEFT JOIN locations l ON l.id = t.location_id ORDER BY t.date DESC`).all();
   const escape = (value) => `"${String(/^[=+@-]/.test(String(value ?? '').trimStart()) ? `'${value}` : value ?? '').replace(/"/g, '""')}"`;
   const csv = [
-    ['Sale ID', 'Date', 'Status', 'Cashier', 'Till', 'Location', 'Customer', 'Subtotal', 'Discount', 'Tax', 'Total', 'Paid', 'Change', 'Tender', 'Refunds', 'Void reason', 'Items'],
-    ...rows.map((row) => [row.id, row.date, row.status === 1 ? 'paid' : row.status === 2 ? 'voided' : 'held', row.user_name, row.till, row.location_name, row.customer_name, row.subtotal, row.discount, row.tax, row.total, row.paid, row.change, row.payment_type === 3 ? 'card' : 'cash', row.refunds, row.void_reason, row.items_json]),
+    ['Sale ID', 'Date', 'Status', 'Cashier', 'Till', 'Location', 'Customer', 'Subtotal', 'Discount', 'Benefit type', 'Beneficiary name', 'SC/PWD ID', 'VAT-exempt sales', 'VAT exemption', 'VATable sales', 'Tax', 'Total', 'Paid', 'Change', 'Tender', 'Refunds', 'Void reason', 'Items'],
+    ...rows.map((row) => [row.id, row.date, row.status === 1 ? 'paid' : row.status === 2 ? 'voided' : 'held', row.user_name, row.till, row.location_name, row.customer_name, row.subtotal, row.discount, row.benefit_type, row.beneficiary_name, row.beneficiary_id, row.vat_exempt_sales, row.vat_exemption, row.vatable_sales, row.tax, row.total, row.paid, row.change, row.payment_type === 3 ? 'card' : 'cash', row.refunds, row.void_reason, row.items_json]),
   ].map((line) => line.map(escape).join(',')).join('\r\n');
   res.type('text/csv').attachment('sales-history.csv').send(csv);
 });
@@ -280,7 +327,10 @@ router.get('/profit-report', requirePerm('perm_reports'), (req, res) => {
         ? db.prepare('SELECT cost_price, cost_initialized FROM products WHERE id = ?').get(Number(item.id))
         : null;
       const itemCost = Number(item.cost_price ?? currentProduct?.cost_price) || 0;
-      const lineRevenue = (Number(item.price) || 0) * qty * netFactor;
+      const lineGross = (Number(item.price) || 0) * qty;
+      const lineRevenue = item.discount_amount != null
+        ? Math.max(0, lineGross - (Number(item.discount_amount) || 0))
+        : lineGross * netFactor;
       const lineCost = itemCost * qty;
       const row = totalsFor(item);
       row.units_sold += qty;
@@ -308,7 +358,10 @@ router.get('/profit-report', requirePerm('perm_reports'), (req, res) => {
       const qty = Number(item.quantity) || 0;
       const original = saleItems.find((line) => Number(line.id) === Number(item.id));
       const itemPrice = Number(item.price ?? original?.price) || 0;
-      const lineRevenue = itemPrice * qty * netFactor;
+      const lineGross = itemPrice * qty;
+      const lineRevenue = item.discount_amount != null
+        ? Math.max(0, lineGross - (Number(item.discount_amount) || 0))
+        : lineGross * netFactor;
       const productRow = totalsFor({ ...item, name: item.name || original?.name });
       productRow.units_returned += qty;
       productRow.revenue -= lineRevenue;
@@ -470,6 +523,12 @@ router.post('/transactions/:transactionId/returns', requirePerm('perm_transactio
           price: Number(original.price) || 0,
           cost_price: Number(original.cost_price) || 0,
           cost_recorded: Boolean(original.cost_recorded ?? (original.cost_price != null)),
+          sc_pwd_eligible: Boolean(original.sc_pwd_eligible),
+          discount_amount: original.quantity ? Math.round((Number(original.discount_amount || 0) / Number(original.quantity)) * qty * 100) / 100 : 0,
+          vat_amount: original.quantity ? Math.round((Number(original.vat_amount || 0) / Number(original.quantity)) * qty * 100) / 100 : 0,
+          return_amount: original.line_total != null && Number(original.quantity) > 0
+            ? Math.round((Number(original.line_total) / Number(original.quantity)) * qty * 100) / 100
+            : null,
           quantity: qty,
         });
       }
@@ -482,7 +541,7 @@ router.post('/transactions/:transactionId/returns', requirePerm('perm_transactio
       const remainingRefund = Math.max(0, (Number(sale.total) || 0) - Number(previousRefunds));
       const refundAmount = Math.min(
         remainingRefund,
-        Math.round(lines.reduce((sum, item) => sum + item.price * item.quantity * factor, 0) * 100) / 100
+        Math.round(lines.reduce((sum, item) => sum + (item.return_amount ?? item.price * item.quantity * factor), 0) * 100) / 100
       );
       const date = new Date().toISOString();
       const insert = db.prepare(
@@ -577,23 +636,30 @@ router.post('/new', (req, res, next) => {
       if (!session) throw new Error(`Open a register session for till ${till} before holding or completing a sale`);
       const locationId = Number(session.location_id) || 1;
       assertStockAvailable(items, db, locationId);
-      const totals = saleTotals(items, body.discount ?? 0, db);
+      const totals = saleTotals(items, body.discount ?? 0, db, {
+        type: body.benefit_type,
+        name: body.beneficiary_name,
+        id: body.beneficiary_id,
+      });
       const paymentType = Number(body.payment_type || 1);
       if (![1, 3].includes(paymentType)) throw new Error('Choose cash or card');
       const paid = status === 1 ? Number(body.paid) : 0;
       if (status === 1 && (!Number.isFinite(paid) || paid < totals.total)) throw new Error('Payment does not cover the sale total');
       if (status === 1 && paymentType === 3 && paid !== totals.total) throw new Error('Card payment must exactly match the sale total');
       const change = status === 1 && paymentType === 1 ? Math.round((paid - totals.total) * 100) / 100 : 0;
+      const benefitLabel = totals.benefit_type === 'senior' ? 'Senior Citizen Discount (20%)' : totals.benefit_type === 'pwd' ? 'PWD Discount (20%)' : String(body.discount_reason || '');
       const result = db.prepare(`INSERT INTO transactions (
-        ref_number, customer, customer_name, status, user_id, user_name, till, discount, discount_reason, subtotal, tax,
-        total, paid, change, payment_type, items_json, date, receipt_text, register_session_id, location_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        ref_number, customer, customer_name, status, user_id, user_name, till, discount, discount_reason,
+        benefit_type, beneficiary_name, beneficiary_id, sc_pwd_discount, vat_exempt_sales, vat_exemption, vatable_sales,
+        subtotal, tax, total, paid, change, payment_type, items_json, date, receipt_text, register_session_id, location_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(body.ref_number || '', String(body.customer ?? '0'), body.customer_name || '', status,
-          Number(req.user.id), req.user.fullname || req.user.username, till, totals.discount, totals.discount > 0 ? String(body.discount_reason || '') : '', totals.subtotal, totals.tax,
-          totals.total, paid, change, paymentType, JSON.stringify(items), new Date().toISOString(),
+          Number(req.user.id), req.user.fullname || req.user.username, till, totals.discount, totals.discount > 0 ? benefitLabel : '',
+          totals.benefit_type, totals.beneficiary_name, totals.beneficiary_id, totals.sc_pwd_discount, totals.vat_exempt_sales, totals.vat_exemption, totals.vatable_sales,
+          totals.subtotal, totals.tax, totals.total, paid, change, paymentType, JSON.stringify(totals.items), new Date().toISOString(),
           String(body.receipt_text || ''), Number(session.id), locationId);
       if (status === 1) {
-        changeInventory(items, db, {
+        changeInventory(totals.items, db, {
           direction: -1, reason: `Sale #${result.lastInsertRowid}`, referenceType: 'sale',
           referenceId: result.lastInsertRowid, user: req.user, locationId,
         });
@@ -630,21 +696,28 @@ router.put('/new', (req, res, next) => {
     const locationId = Number(session.location_id) || 1;
     if (Number(existing.location_id) !== locationId) throw new Error('This held sale belongs to another location');
     assertStockAvailable(items, db, locationId, id);
-    const totals = saleTotals(items, body.discount ?? 0, db);
+    const totals = saleTotals(items, body.discount ?? 0, db, {
+      type: body.benefit_type,
+      name: body.beneficiary_name,
+      id: body.beneficiary_id,
+    });
     const paymentType = Number(body.payment_type || existing.payment_type || 1);
     if (![1, 3].includes(paymentType)) throw new Error('Choose cash or card');
     const paid = status === 1 ? Number(body.paid) : 0;
     if (status === 1 && (!Number.isFinite(paid) || paid < totals.total)) throw new Error('Payment does not cover the sale total');
     if (status === 1 && paymentType === 3 && paid !== totals.total) throw new Error('Card payment must exactly match the sale total');
     const change = status === 1 && paymentType === 1 ? Math.round((paid - totals.total) * 100) / 100 : 0;
+    const benefitLabel = totals.benefit_type === 'senior' ? 'Senior Citizen Discount (20%)' : totals.benefit_type === 'pwd' ? 'PWD Discount (20%)' : String(body.discount_reason || existing.discount_reason || '');
     db.prepare(`UPDATE transactions SET customer = ?, customer_name = ?, status = ?, user_id = ?, user_name = ?, till = ?,
-      discount = ?, discount_reason = ?, subtotal = ?, tax = ?, total = ?, paid = ?, change = ?, payment_type = ?, items_json = ?,
+      discount = ?, discount_reason = ?, benefit_type = ?, beneficiary_name = ?, beneficiary_id = ?, sc_pwd_discount = ?, vat_exempt_sales = ?, vat_exemption = ?, vatable_sales = ?,
+      subtotal = ?, tax = ?, total = ?, paid = ?, change = ?, payment_type = ?, items_json = ?,
       receipt_text = ?, register_session_id = ?, location_id = ? WHERE id = ?`)
       .run(String(body.customer ?? existing.customer), body.customer_name || existing.customer_name,
-        status, Number(req.user.id), req.user.fullname || req.user.username, till, totals.discount, totals.discount > 0 ? String(body.discount_reason || existing.discount_reason || '') : '', totals.subtotal, totals.tax,
-        totals.total, paid, change, paymentType, JSON.stringify(items), String(body.receipt_text || existing.receipt_text || ''),
+        status, Number(req.user.id), req.user.fullname || req.user.username, till, totals.discount, totals.discount > 0 ? benefitLabel : '',
+        totals.benefit_type, totals.beneficiary_name, totals.beneficiary_id, totals.sc_pwd_discount, totals.vat_exempt_sales, totals.vat_exemption, totals.vatable_sales,
+        totals.subtotal, totals.tax, totals.total, paid, change, paymentType, JSON.stringify(totals.items), String(body.receipt_text || existing.receipt_text || ''),
         Number(session.id), locationId, id);
-    if (status === 1) changeInventory(items, db, {
+    if (status === 1) changeInventory(totals.items, db, {
       direction: -1, reason: `Sale #${id}`, referenceType: 'sale', referenceId: id, user: req.user, locationId,
     });
   });

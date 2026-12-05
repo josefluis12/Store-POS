@@ -11,6 +11,13 @@ export type ReceiptOptions = {
   tax: number;
   taxRate?: number;
   discount: number;
+  benefitType?: 'senior' | 'pwd' | '';
+  beneficiaryName?: string;
+  beneficiaryId?: string;
+  scPwdDiscount?: number;
+  vatExemptSales?: number;
+  vatExemption?: number;
+  vatableSales?: number;
   total: number;
   paid: number;
   change: number;
@@ -47,6 +54,11 @@ export function Receipt({ options }: { options: ReceiptOptions }) {
         {options.cashier && <Meta label="Cashier" value={options.cashier} />}
         {options.customer && options.customer !== 'Walk-in' && <Meta label="Customer" value={options.customer} />}
         {options.till > 0 && <Meta label="Register" value={`Till ${options.till}`} />}
+        {options.benefitType && <>
+          <Meta label="Benefit" value={options.benefitType === 'senior' ? 'Senior Citizen' : 'PWD'} />
+          <Meta label="Beneficiary" value={options.beneficiaryName || '—'} />
+          <Meta label={options.benefitType === 'senior' ? 'OSCA / ID No.' : 'PWD ID No.'} value={options.beneficiaryId || 'Not provided'} />
+        </>}
       </dl>
 
       <div className="thermal-section-label">ITEMS</div>
@@ -64,19 +76,30 @@ export function Receipt({ options }: { options: ReceiptOptions }) {
 
       <div className="thermal-summary">
         <Amount label="Subtotal" symbol={symbol} value={options.subtotal} />
-        {options.discount > 0 && <Amount label="Discount" symbol={symbol} value={-options.discount} />}
-        {options.tax > 0 && <Amount label={`${settings?.tax || 'Tax'}${options.taxRate ? ` (${options.taxRate}%)` : ''}`} symbol={symbol} value={options.tax} />}
+        {options.benefitType && <>
+          <div className="thermal-amount"><span>VAT-exempt sales (included)</span><strong>{peso(symbol, options.vatExemptSales || 0)}</strong></div>
+          <Amount label={`${options.benefitType === 'senior' ? 'Senior Citizen' : 'PWD'} discount (20%)`} symbol={symbol} value={-(options.scPwdDiscount || 0)} />
+          <div className="thermal-amount"><span>VATable sales (before VAT)</span><strong>{peso(symbol, options.vatableSales || 0)}</strong></div>
+        </>}
+        {!options.benefitType && options.discount > 0 && <Amount label="Discount" symbol={symbol} value={-options.discount} />}
+        {options.tax > 0 && <Amount label={`${options.benefitType ? 'VAT' : settings?.tax || 'Tax'}${options.taxRate ? ` (${options.taxRate}%)` : ''}`} symbol={symbol} value={options.tax} />}
         <div className="thermal-grand-total"><span>Total</span><strong>{peso(symbol, options.total)}</strong></div>
       </div>
 
       <div className="thermal-payments">
         <div className="thermal-section-label">PAYMENT</div>
         <Amount label="Method" valueText={options.paymentType === 3 ? 'Card' : 'Cash'} />
+        <Amount label="Amount due" symbol={symbol} value={options.total} />
         <Amount label="Amount received" symbol={symbol} value={options.paid} />
-        {options.change > 0 && <Amount label="Change" symbol={symbol} value={options.change} />}
+        {options.change > 0
+          ? <Amount label="Change due" symbol={symbol} value={options.change} />
+          : options.paid < options.total
+            ? <Amount label="Balance due" symbol={symbol} value={options.total - options.paid} />
+            : <Amount label="Change due" symbol={symbol} value={0} />}
       </div>
 
       <footer className="thermal-footer">
+        {options.benefitType && <div className="thermal-signature">SC/PWD signature: ____________________</div>}
         {reference && <Code39 value={String(options.transactionId)} />}
         {reference && <div className="thermal-reference">{reference}</div>}
         <p>{settings?.footer || 'Thank you for shopping with us.'}</p>

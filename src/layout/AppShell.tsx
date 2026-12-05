@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { getPosBridge } from '../bridge';
-import { api, getUploadsBase } from '../api/client';
+import { api } from '../api/client';
 
 export type NavView =
   | 'till'
@@ -20,7 +20,6 @@ type Props = {
   stats?: ReactNode;
   children: ReactNode;
   todaySales?: string;
-  logo?: string;
 };
 
 export default function AppShell({
@@ -30,10 +29,8 @@ export default function AppShell({
   stats,
   children,
   todaySales,
-  logo,
 }: Props) {
   const { user, logout, hasPerm, apiInfo } = useAuth();
-  const logoSrc = logo ? `${getUploadsBase()}/${logo}` : '';
   const tillNumber = apiInfo?.till || 1;
   const [sessionOpenedAt, setSessionOpenedAt] = useState<string | null>(null);
   const [sessionStatus, setSessionStatus] = useState<'loading' | 'open' | 'closed' | 'unavailable'>('loading');
@@ -76,13 +73,9 @@ export default function AppShell({
       <aside className="nav">
         <div className="nav-brand">
           <div className="nav-brand-row">
-            {logoSrc ? (
-              <img className="nav-logo" src={logoSrc} alt="" />
-            ) : (
-              <div className="nav-logo nav-logo-fallback" aria-hidden />
-            )}
+            <img className="nav-logo" src="/jumpspark-digital-logo.jpeg" alt="Jumpspark Digital" />
             <div className="nav-brand-text">
-              <strong>Store POS</strong>
+              <strong>Jumpspark POS</strong>
               <span>{apiInfo?.mode?.replace(' Point of Sale', '') || 'Standalone'}</span>
             </div>
           </div>

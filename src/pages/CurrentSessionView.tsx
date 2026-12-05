@@ -129,22 +129,23 @@ export default function CurrentSessionView({ settings }: { settings: Settings | 
   };
 
   return (
-    <div>
+    <div className="current-session-page">
       {error && <div className="error">{error} <button type="button" className="btn btn-ghost" onClick={() => setError(null)}>dismiss</button></div>}
       {loading ? (
-        <section className="panel" style={{ padding: '1.25rem' }}>Loading current session…</section>
+        <section className="panel session-empty-state">Loading current session…</section>
       ) : !register ? (
-        <section className="panel" style={{ padding: '1.25rem' }}>
-          <h2 style={{ marginTop: 0 }}>No open session</h2>
+        <section className="panel session-empty-state">
+          <span className="session-eyebrow">REGISTER</span>
+          <h2>No open session</h2>
           <p className="muted">Open a shift before taking payments. Enter the cash float in the drawer at the start of the shift.</p>
-          <div style={{ display: 'flex', alignItems: 'end', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <div className="field" style={{ margin: 0 }}>
+          <div className="session-open-form">
+            <div className="field">
               <label>Location</label>
               <select value={selectedLocationId} onChange={(e) => setSelectedLocationId(Number(e.target.value))}>
                 {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
               </select>
             </div>
-            <div className="field" style={{ margin: 0 }}>
+            <div className="field">
               <label>Opening float</label>
               <input type="number" min={0} step="0.01" value={openingFloat} onChange={(e) => setOpeningFloat(e.target.value)} />
             </div>
@@ -153,16 +154,20 @@ export default function CurrentSessionView({ settings }: { settings: Settings | 
         </section>
       ) : (
         <>
-          <section className="panel" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-              <div>
-                <h2 style={{ margin: '0 0 0.25rem' }}>Current session · Till {tillNumber}</h2>
-                <span className="muted">{locations.find((location) => location.id === register.session.location_id)?.name || `Location ${register.session.location_id}`} · opened by {register.session.opened_by} at {new Date(register.session.opened_at).toLocaleString()}</span>
+          <section className="panel session-overview">
+            <div className="session-overview-head">
+              <div className="session-title-block">
+                <div className="session-title-line"><span className="session-live-dot" /><span className="session-eyebrow">OPEN SHIFT</span></div>
+                <h2>Till {tillNumber}</h2>
+                <p className="muted">{locations.find((location) => location.id === register.session.location_id)?.name || `Location ${register.session.location_id}`} · Opened by {register.session.opened_by} · {new Date(register.session.opened_at).toLocaleString()}</p>
               </div>
-              <div className="spacer" />
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}><span className="muted">Expected in drawer</span><strong>{symbol}{register.summary.expected_cash.toFixed(2)}</strong></div>
+              <div className="session-expected-card">
+                <span>Expected in drawer</span>
+                <strong>{symbol}{register.summary.expected_cash.toFixed(2)}</strong>
+                <small>Cash available before counting</small>
+              </div>
             </div>
-            <div className="page-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', marginTop: '1.25rem' }}>
+            <div className="session-metrics">
               <SessionMetric label="Opening float" amount={register.summary.opening_float} symbol={symbol} />
               <SessionMetric label="Cash sales" amount={register.summary.cash_sales} symbol={symbol} />
               <SessionMetric label="Cash refunds" amount={register.summary.cash_refunds} symbol={symbol} />
@@ -171,38 +176,41 @@ export default function CurrentSessionView({ settings }: { settings: Settings | 
             </div>
           </section>
 
-          <section className="panel" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
-            <h3 style={{ marginTop: 0 }}>Record cash movement</h3>
-            <p className="muted">Use this for money added to or removed from the drawer outside sales and refunds.</p>
-            <div style={{ display: 'flex', alignItems: 'end', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <div className="field" style={{ margin: 0 }}>
+          <section className="panel session-section">
+            <div className="session-section-heading">
+              <div><h3>Cash movement</h3><p className="muted">Record drawer cash added or removed outside sales and refunds.</p></div>
+            </div>
+            <div className="cash-movement-form">
+              <div className="field">
                 <label>Type</label>
                 <select value={cashMovement.type} onChange={(e) => setCashMovement({ ...cashMovement, type: e.target.value as 'in' | 'out' })}>
                   <option value="in">Cash in</option><option value="out">Cash out</option>
                 </select>
               </div>
-              <div className="field" style={{ margin: 0 }}><label>Amount</label><input type="number" min={0.01} step="0.01" value={cashMovement.amount} onChange={(e) => setCashMovement({ ...cashMovement, amount: e.target.value })} /></div>
-              <div className="field" style={{ margin: 0, flex: '1 1 260px' }}><label>Reason</label><input value={cashMovement.reason} onChange={(e) => setCashMovement({ ...cashMovement, reason: e.target.value })} placeholder="e.g. Petty cash or float top-up" /></div>
+              <div className="field"><label>Amount</label><div className="session-money-input"><span>{symbol}</span><input type="number" min={0.01} step="0.01" value={cashMovement.amount} onChange={(e) => setCashMovement({ ...cashMovement, amount: e.target.value })} /></div></div>
+              <div className="field cash-movement-reason"><label>Reason</label><input value={cashMovement.reason} onChange={(e) => setCashMovement({ ...cashMovement, reason: e.target.value })} placeholder="e.g. Petty cash or float top-up" /></div>
               <button type="button" className="btn btn-primary" disabled={busy || !cashMovement.amount || !cashMovement.reason.trim()} onClick={saveCashMovement}>{busy ? 'Saving…' : 'Record movement'}</button>
             </div>
           </section>
 
-          <section className="panel" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
-            <h3 style={{ margin: '0 0 0.25rem' }}>Cash movement history</h3>
-            <p className="muted" style={{ marginTop: 0 }}>All entries for this open shift</p>
+          <section className="panel session-section">
+            <div className="session-section-heading">
+              <div><h3>Movement history</h3><p className="muted">Cash added to or removed from this shift.</p></div>
+              <span className="session-count-pill">{register.cash_movements.length} {register.cash_movements.length === 1 ? 'entry' : 'entries'}</span>
+            </div>
             {register.cash_movements.length === 0 ? (
-              <p className="muted" style={{ marginBottom: 0 }}>No cash movements recorded this shift.</p>
+              <div className="session-history-empty">No cash movements recorded for this shift yet.</div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table className="table">
-                  <thead><tr><th>Time</th><th>Type</th><th>Reason</th><th>Recorded by</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+              <div className="session-history-table-wrap">
+                <table className="table session-history-table">
+                  <thead><tr><th>Time</th><th>Type</th><th>Reason</th><th>Recorded by</th><th>Amount</th></tr></thead>
                   <tbody>{register.cash_movements.map((movement) => (
                     <tr key={movement.id}>
                       <td>{new Date(movement.date).toLocaleString()}</td>
-                      <td>{movement.type === 'in' ? 'Cash in' : 'Cash out'}</td>
+                      <td><span className={`movement-type ${movement.type}`}>{movement.type === 'in' ? 'Cash in' : 'Cash out'}</span></td>
                       <td>{movement.reason}</td>
                       <td>{movement.user_name}</td>
-                      <td style={{ textAlign: 'right' }}>{symbol}{Number(movement.amount).toFixed(2)}</td>
+                      <td className="session-amount-cell">{symbol}{Number(movement.amount).toFixed(2)}</td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -210,18 +218,19 @@ export default function CurrentSessionView({ settings }: { settings: Settings | 
             )}
           </section>
 
-          <section className="panel" style={{ padding: '1.25rem' }}>
-            <h3 style={{ margin: '0 0 0.25rem' }}>Close session</h3>
-            <p className="muted">Count the cash physically in the drawer, compare it with the expected amount, and confirm with the password of the cashier who opened this shift.</p>
+          <section className="panel session-section session-close-panel">
+            <div className="session-section-heading">
+              <div><h3>Close session</h3><p className="muted">Count the drawer and reconcile it against the expected cash before closing.</p></div>
+            </div>
             {!isSessionOpener && <div className="notice">Only {register.session.opened_by} can close this shift. Ask that cashier to sign in and enter their password.</div>}
-            <div style={{ display: 'flex', alignItems: 'end', gap: '1rem', flexWrap: 'wrap' }}>
-              <div className="field" style={{ margin: 0 }}><label>Closing cash counted</label><input type="number" min={0} step="0.01" value={countedCash} onChange={(e) => setCountedCash(e.target.value)} /></div>
-              {isSessionOpener && <div className="field" style={{ margin: 0 }}><label>Cashier password</label><input type="password" autoComplete="current-password" value={cashierPassword} onChange={(e) => setCashierPassword(e.target.value)} /></div>}
-              <div style={{ paddingBottom: '0.45rem' }}>
-                <span className="muted">Expected {symbol}{register.summary.expected_cash.toFixed(2)} · </span>
-                {variance === null ? <span className="muted">Enter the counted amount</span> : variance === 0 ? <strong>Matches</strong> : <strong>{variance > 0 ? 'Over' : 'Short'} {symbol}{Math.abs(variance).toFixed(2)}</strong>}
+            <div className="session-close-grid">
+              <div className="session-reconcile-card"><span>Expected cash</span><strong>{symbol}{register.summary.expected_cash.toFixed(2)}</strong></div>
+              <div className="field"><label>Cash counted</label><div className="session-money-input"><span>{symbol}</span><input type="number" min={0} step="0.01" value={countedCash} onChange={(e) => setCountedCash(e.target.value)} placeholder="0.00" /></div></div>
+              <div className={`session-variance-card ${variance === null ? '' : variance === 0 ? 'matches' : variance > 0 ? 'over' : 'short'}`} aria-live="polite">
+                <span>Difference</span>
+                <strong>{variance === null ? 'Enter cash count' : variance === 0 ? 'Matches expected' : `${variance > 0 ? 'Over' : 'Short'} ${symbol}${Math.abs(variance).toFixed(2)}`}</strong>
               </div>
-              <div className="spacer" />
+              {isSessionOpener && <div className="field"><label>Cashier password</label><input type="password" autoComplete="current-password" value={cashierPassword} onChange={(e) => setCashierPassword(e.target.value)} placeholder="Confirm your identity" /></div>}
               <button type="button" className="btn btn-danger" disabled={busy || !isSessionOpener || countedCash === '' || !cashierPassword} onClick={closeRegister}>{busy ? 'Closing…' : 'Close shift'}</button>
             </div>
           </section>
@@ -233,8 +242,8 @@ export default function CurrentSessionView({ settings }: { settings: Settings | 
 
 function SessionMetric({ label, amount, symbol }: { label: string; amount: number; symbol: string }) {
   return (
-    <div className="panel" style={{ padding: '0.85rem 1rem' }}>
-      <div className="muted">{label}</div>
+    <div className="session-metric">
+      <span>{label}</span>
       <strong>{symbol}{amount.toFixed(2)}</strong>
     </div>
   );

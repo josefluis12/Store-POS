@@ -283,11 +283,11 @@ async function printReceiptFromQueue(event, receiptRef) {
     return { success: false, status: 'failed', error: 'Receipt printing is unavailable.' };
   }
   const safeRef = String(receiptRef).replace(/[^a-zA-Z0-9-]/g, '').slice(0, 48) || 'receipt';
-  const jobTitle = `Store POS receipt ${safeRef}`;
+  const jobTitle = `Jumpspark POS receipt ${safeRef}`;
   const platform = process.platform;
   let printerName = '';
   let before = null;
-  let originalTitle = 'Store POS';
+  let originalTitle = 'Jumpspark POS';
   try {
     const printers = await mainWindow.webContents.getPrintersAsync();
     printerName = printers.find((printer) => printer.isDefault)?.name || '';

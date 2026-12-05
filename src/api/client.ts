@@ -50,6 +50,9 @@ export type Category = {
   name: string;
 };
 
+export type Brand = { id: number; name: string };
+export type CreateBrandResult = { brand: Brand | null; warning: boolean; created: boolean; similar?: { id: number; name: string; score: number }[] };
+
 export type Customer = {
   _id: string;
   id: number;
@@ -71,6 +74,7 @@ export type Settings = {
   charge_tax: boolean;
   footer: string;
   img: string;
+  receipt_width: number;
   till: number;
   ip: string;
   pexels_api_key?: string;
@@ -104,6 +108,10 @@ export type CartItem = {
   stock: number;
   cost_price?: number;
   cost_recorded?: boolean;
+  sc_pwd_eligible?: boolean;
+  discount_amount?: number;
+  vat_amount?: number;
+  line_total?: number;
 };
 
 export type Transaction = {
@@ -119,6 +127,13 @@ export type Transaction = {
   location_id?: number;
   discount: number;
   discount_reason?: string;
+  benefit_type?: 'senior' | 'pwd' | '';
+  beneficiary_name?: string;
+  beneficiary_id?: string;
+  sc_pwd_discount?: number;
+  vat_exempt_sales?: number;
+  vat_exemption?: number;
+  vatable_sales?: number;
   subtotal: number;
   tax: number;
   total: number;
@@ -284,7 +299,7 @@ export type ReportBundle = {
   totals: { sales_count: number; gross_sales: number; discounts: number; tax: number; total: number; refunds: number; net_total: number; average_sale: number };
   sales: { daily: SummaryReportRow[]; cashiers: SummaryReportRow[]; tills: SummaryReportRow[]; locations: SummaryReportRow[]; payments: SummaryReportRow[]; categories: { category: string; units_sold: number; net_sales: number; cost: number; gross_profit: number }[]; brands: { brand: string; units_sold: number; net_sales: number; cost: number; gross_profit: number }[] };
   sessions: (RegisterSession & { location_name: string; cash_sales: number; card_sales: number; cash_refunds: number; card_refunds: number; cash_in: number; cash_out: number; transaction_count: number; expected_cash: number; variance: number | null })[];
-  discounts: { sale_id: number; date: string; cashier: string; till: number; location: string; subtotal: number; discount: number; discount_reason: string; total: number; customer_name: string }[];
+  discounts: { sale_id: number; date: string; cashier: string; till: number; location: string; subtotal: number; discount: number; discount_reason: string; benefit_type: string; beneficiary_name: string; beneficiary_id: string; sc_pwd_discount: number; vat_exempt_sales: number; vat_exemption: number; vatable_sales: number; total: number; customer_name: string }[];
   approvals: { id: number; date: string; approver: string; action: string }[];
   returns: { id: number; sale_id: number; date: string; staff: string; reason: string; refund_amount: number; refund_method: string; restocked: boolean; quantity: number; till: number; location: string; customer: string }[];
   voids: { sale_id: number; date: string; staff: string; reason: string; refund_amount: number; refund_method: string; till: number; location: string; customer_name: string }[];
@@ -399,6 +414,8 @@ export const api = {
     request(`/users/user/${id}`, { method: 'DELETE' }),
 
   getProducts: (locationId?: number) => request<Product[]>(`/inventory/products${locationId ? `?location_id=${locationId}` : ''}`),
+  getBrands: () => request<Brand[]>('/inventory/brands'),
+  createBrand: (body: { name: string; allowSimilar?: boolean }) => request<CreateBrandResult>('/inventory/brands', { method: 'POST', body: JSON.stringify(body) }),
   getLocations: () => request<Location[]>('/inventory/locations'),
   createLocation: (name: string) => request<Location>('/inventory/locations', { method: 'POST', body: JSON.stringify({ name }) }),
 
@@ -413,6 +430,7 @@ export const api = {
   getBackups: () => request<DatabaseBackup[]>('/settings/backups'),
   createBackup: () => request<{ ok: boolean; name: string; backups: DatabaseBackup[] }>('/settings/backups', { method: 'POST' }),
   restoreBackup: (name: string) => request<{ ok: boolean; message: string }>('/settings/backups/restore', { method: 'POST', body: JSON.stringify({ name }) }),
+  hardResetPos: (body: { confirmation_phrase: string; admin_password: string }) => request<{ ok: boolean; backup_name: string; message: string }>('/settings/hard-reset', { method: 'POST', body: JSON.stringify(body) }),
   downloadBackup: async (name: string) => {
     const response = await fetch(`${baseUrl}/settings/backups/${encodeURIComponent(name)}/download`, {
       headers: { Authorization: `Bearer ${getStoredToken() || ''}` },

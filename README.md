@@ -1,4 +1,4 @@
-# Store POS
+# Jumpspark POS
 
 Modern desktop Point of Sale for a single register or a LAN of networked tills. Version **2.0** rebuilds the original Electron app on a secure, maintainable stack.
 
@@ -130,7 +130,7 @@ Typical LAN setup:
 Installer output:
 
 ```text
-release/Store POS Setup 2.0.0.exe
+release/Jumpspark POS Setup 2.0.0.exe
 ```
 
 Mac build output is written to `release/`. Run the Mac build command on a Mac; it creates a `.dmg` installer and a `.zip` containing the `.app`. `dist:mac` uses the current Mac's processor architecture. The x64 and arm64 commands let you build the other architecture as needed.

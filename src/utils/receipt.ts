@@ -13,6 +13,13 @@ type ReceiptOptions = {
   tax: number;
   taxRate?: number;
   discount: number;
+  benefitType?: 'senior' | 'pwd' | '';
+  beneficiaryName?: string;
+  beneficiaryId?: string;
+  scPwdDiscount?: number;
+  vatExemptSales?: number;
+  vatExemption?: number;
+  vatableSales?: number;
   total: number;
   paid: number;
   change: number;
@@ -28,7 +35,7 @@ export function buildReceiptText(options: ReceiptOptions) {
   const { symbol } = options;
   const width = RECEIPT_WIDTH;
   const lines = [
-    ...wrapReceiptText(options.store || 'Store POS', width).map((line) => centerReceiptLine(line, width)),
+    ...wrapReceiptText(options.store || 'Jumpspark POS', width).map((line) => centerReceiptLine(line, width)),
     ...wrapReceiptText(options.addressOne || '', width).map((line) => centerReceiptLine(line, width)),
     ...wrapReceiptText(options.addressTwo || '', width).map((line) => centerReceiptLine(line, width)),
     ...wrapReceiptText(options.contact || '', width).map((line) => centerReceiptLine(line, width)),
@@ -36,18 +43,28 @@ export function buildReceiptText(options: ReceiptOptions) {
     ...wrapReceiptText(`Date: ${new Date(options.date).toLocaleString()}`, width),
     ...wrapReceiptText(`Cashier: ${options.cashier || 'Staff'}`, width),
     ...wrapReceiptText(`Customer: ${options.customer || 'Walk-in'}`, width),
+    ...(options.benefitType ? [
+      ...wrapReceiptText(`Benefit: ${options.benefitType === 'senior' ? 'Senior Citizen' : 'PWD'}`, width),
+      ...wrapReceiptText(`Beneficiary: ${options.beneficiaryName || ''}`, width),
+      ...wrapReceiptText(`${options.benefitType === 'senior' ? 'OSCA/ID' : 'PWD ID'}: ${options.beneficiaryId || 'Not provided'}`, width),
+    ] : []),
     '─'.repeat(width),
     centerReceiptLine('ITEMS', width),
     ...options.items.flatMap((item) => receiptItemLines(item, symbol, width)),
     '─'.repeat(width),
     formatReceiptAmount('Subtotal', symbol, options.subtotal, width),
-    options.tax ? formatReceiptAmount(`Tax${options.taxRate ? ` ${options.taxRate}%` : ''}`, symbol, options.tax, width) : '',
-    options.discount ? formatReceiptAmount('Discount', symbol, -options.discount, width) : '',
+    ...(options.benefitType ? [
+      ...wrapReceiptText(`VAT-exempt sales included: ${formatPeso(symbol, options.vatExemptSales || 0)}`, width),
+      formatReceiptAmount(`${options.benefitType === 'senior' ? 'Senior' : 'PWD'} discount (20%)`, symbol, -(options.scPwdDiscount || 0), width),
+      ...wrapReceiptText(`VATable sales before VAT: ${formatPeso(symbol, options.vatableSales || 0)}`, width),
+    ] : options.discount ? [formatReceiptAmount('Discount', symbol, -options.discount, width)] : []),
+    options.tax ? formatReceiptAmount(`${options.benefitType ? 'VAT' : 'Tax'}${options.taxRate ? ` ${options.taxRate}%` : ''}`, symbol, options.tax, width) : '',
     '─'.repeat(width),
     formatReceiptAmount('TOTAL', symbol, options.total, width),
     '-'.repeat(width),
     formatReceiptAmount(options.paymentType === 3 ? 'Card paid' : 'Cash received', symbol, options.paid, width),
     formatReceiptAmount('Change', symbol, options.change, width),
+    ...(options.benefitType ? wrapReceiptText('SC/PWD signature: ____________________', width) : []),
     ...wrapReceiptText(`Till ${options.till}`, width),
     ...wrapReceiptText(options.footer || 'Thank you', width),
   ];

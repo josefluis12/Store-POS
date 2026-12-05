@@ -8,14 +8,15 @@ type Props = {
   footer?: ReactNode;
   wide?: boolean;
   compact?: boolean;
+  className?: string;
 };
 
-export default function Modal({ title, open, onClose, children, footer, wide, compact }: Props) {
+export default function Modal({ title, open, onClose, children, footer, wide, compact, className = '' }: Props) {
   if (!open) return null;
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className={`modal ${wide ? 'wide' : ''} ${compact ? 'pay' : ''}`}
+        className={`modal ${wide ? 'wide' : ''} ${compact ? 'pay' : ''} ${className}`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
