@@ -438,6 +438,7 @@ export default function inventoryRouter(uploadsPath) {
       if (!Number.isInteger(reorderLevel) || reorderLevel < 0) return res.status(400).json({ error: 'Reorder level must be a whole number zero or greater' });
       const sku = String(body.sku || '').trim();
       const barcode = String(body.barcode || '').trim();
+      const brand = String(body.brand || '').trim();
       const existingCode = getDb().prepare('SELECT id FROM products WHERE (sku = ? AND sku <> \'\') OR (barcode = ? AND barcode <> \'\')').get(sku, barcode);
       if (existingCode && Number(existingCode.id) !== Number(body.id || 0)) return res.status(409).json({ error: 'SKU or barcode is already assigned to another product' });
 
@@ -445,11 +446,12 @@ export default function inventoryRouter(uploadsPath) {
         const db = getDb();
         const result = db.transaction(() => {
           const inserted = db.prepare(
-            `INSERT INTO products (name, price, category, quantity, reorder_level, stock, sku, barcode, img)
-             VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)`
+            `INSERT INTO products (name, price, brand, category, quantity, reorder_level, stock, sku, barcode, img)
+             VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
           ).run(
             String(body.name).trim(),
             parseFloat(body.price) || 0,
+            brand,
             body.category || '',
             reorderLevel,
             stock,
@@ -476,9 +478,9 @@ export default function inventoryRouter(uploadsPath) {
       const db = getDb();
       db.transaction(() => {
         db.prepare(
-          `UPDATE products SET name = ?, price = ?, category = ?, reorder_level = ?, stock = ?, sku = ?, barcode = ?, img = ?
+          `UPDATE products SET name = ?, price = ?, brand = ?, category = ?, reorder_level = ?, stock = ?, sku = ?, barcode = ?, img = ?
            WHERE id = ?`
-        ).run(String(body.name).trim(), parseFloat(body.price) || 0, body.category || '', reorderLevel, stock, sku, barcode, image, id);
+        ).run(String(body.name).trim(), parseFloat(body.price) || 0, brand, body.category || '', reorderLevel, stock, sku, barcode, image, id);
       })();
       res.sendStatus(200);
     }

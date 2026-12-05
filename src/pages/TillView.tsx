@@ -46,7 +46,7 @@ export default function TillView({
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [customerId, setCustomerId] = useState('0');
-  const [discount, setDiscount] = useState(0);
+  const [discount, setDiscount] = useState('');
   const [discountReason, setDiscountReason] = useState('');
   const [approvalUsername, setApprovalUsername] = useState('');
   const [approvalPassword, setApprovalPassword] = useState('');
@@ -129,7 +129,7 @@ export default function TillView({
       if (!q) return catOk;
       return (
         catOk &&
-        (p.name.toLowerCase().includes(q) || String(p.id).includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q))
+        (p.name.toLowerCase().includes(q) || (p.brand || '').toLowerCase().includes(q) || String(p.id).includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q))
       );
     });
   }, [tillProducts, query, categoryFilter]);
@@ -194,7 +194,7 @@ export default function TillView({
 
   const clearCart = () => {
     setCart([]);
-    setDiscount(0);
+    setDiscount('');
     setDiscountReason('');
     setApprovalUsername('');
     setApprovalPassword('');
@@ -382,7 +382,7 @@ export default function TillView({
   const restoreHold = (order: Transaction) => {
     setCart(order.items || []);
     setCustomerId(String(order.customer || '0'));
-    setDiscount(order.discount || 0);
+    setDiscount(order.discount ? String(order.discount) : '');
     setActiveHoldId(order.id);
     setShowHolds(false);
     scanRef.current?.focus();
@@ -471,6 +471,7 @@ export default function TillView({
                   )}
                   <div className="product-tile-body">
                     <strong>{p.name}</strong>
+                    {p.brand && <span className="muted" style={{ fontSize: '0.72rem', lineHeight: 1.2 }}>{p.brand}</span>}
                     <span className="price">
                       {symbol}
                       {Number(p.price).toFixed(2)}
@@ -538,7 +539,7 @@ export default function TillView({
                 min={0}
                 step="0.01"
                 value={discount}
-                onChange={(e) => setDiscount(Number(e.target.value))}
+                onChange={(e) => setDiscount(e.target.value)}
               />
             </div>
             {discount > 0 && !hasPerm('perm_discounts') && (

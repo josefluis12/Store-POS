@@ -15,7 +15,7 @@ export default function ReportsView({ symbol }: { symbol: string }) {
   const [tab, setTab] = useState<ReportTab>('profit');
   const [profit, setProfit] = useState<ProfitReport | null>(null);
   const [bundle, setBundle] = useState<ReportBundle | null>(null);
-  const [breakdown, setBreakdown] = useState<'daily' | 'cashiers' | 'tills' | 'locations' | 'payments' | 'categories'>('daily');
+  const [breakdown, setBreakdown] = useState<'daily' | 'cashiers' | 'tills' | 'locations' | 'payments' | 'categories' | 'brands'>('daily');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'profit' | 'revenue' | 'units' | 'margin'>('profit');
   const [start, setStart] = useState(() => localDateValue(new Date()));
@@ -48,7 +48,7 @@ export default function ReportsView({ symbol }: { symbol: string }) {
 
   const products = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const rows = (profit?.products || []).filter((row) => !query || row.name.toLowerCase().includes(query) || String(row.product_id).includes(query));
+    const rows = (profit?.products || []).filter((row) => !query || row.name.toLowerCase().includes(query) || row.brand.toLowerCase().includes(query) || String(row.product_id).includes(query));
     return rows.sort((a, b) => {
       if (sort === 'revenue') return b.revenue - a.revenue;
       if (sort === 'units') return b.units_sold - a.units_sold;
@@ -120,17 +120,17 @@ function ProfitabilityView({ profit, products, symbol, search, setSearch, sort, 
         </div>
       </div>
       <ReportTable symbol={symbol} rows={products as unknown as ReportRow[]} columns={[
-        { key: 'name', label: 'Product' }, { key: 'units_sold', label: 'Units sold' }, { key: 'units_returned', label: 'Returned' },
+        { key: 'name', label: 'Product' }, { key: 'brand', label: 'Brand' }, { key: 'units_sold', label: 'Units sold' }, { key: 'units_returned', label: 'Returned' },
         { key: 'revenue', label: 'Net sales', money: true }, { key: 'cost', label: 'COGS', money: true }, { key: 'profit', label: 'Gross profit', money: true }, { key: 'margin_percent', label: 'Margin', render: (row) => row.margin_percent == null ? '—' : `${Number(row.margin_percent).toFixed(1)}%` },
       ]} empty="No product sales or returns in this date range" />
     </div>
   </>;
 }
 
-function SalesView({ bundle, breakdown, setBreakdown, symbol }: { bundle: ReportBundle; breakdown: 'daily' | 'cashiers' | 'tills' | 'locations' | 'payments' | 'categories'; setBreakdown: (v: 'daily' | 'cashiers' | 'tills' | 'locations' | 'payments' | 'categories') => void; symbol: string }) {
+function SalesView({ bundle, breakdown, setBreakdown, symbol }: { bundle: ReportBundle; breakdown: 'daily' | 'cashiers' | 'tills' | 'locations' | 'payments' | 'categories' | 'brands'; setBreakdown: (v: 'daily' | 'cashiers' | 'tills' | 'locations' | 'payments' | 'categories' | 'brands') => void; symbol: string }) {
   const rows = bundle.sales[breakdown] as unknown as ReportRow[];
-  const category = breakdown === 'categories';
-  const dimensionLabel = { daily: 'day', cashiers: 'cashier', tills: 'till', locations: 'location', payments: 'payment method', categories: 'category' }[breakdown];
+  const productDimension = breakdown === 'categories' || breakdown === 'brands';
+  const dimensionLabel = { daily: 'day', cashiers: 'cashier', tills: 'till', locations: 'location', payments: 'payment method', categories: 'category', brands: 'brand' }[breakdown];
   return <>
     <div className="page-grid report-kpis">
       <Metric label="Net sales" value={money(symbol, bundle.totals.net_total)} />
@@ -140,12 +140,12 @@ function SalesView({ bundle, breakdown, setBreakdown, symbol }: { bundle: Report
       <Metric label="Average sale" value={money(symbol, bundle.totals.average_sale)} />
     </div>
     <div className="panel" style={{ padding: '1rem', marginTop: '1rem' }}>
-      <div className="field" style={{ maxWidth: 280, marginBottom: 0 }}><label htmlFor="sales-breakdown">Break down by</label><select id="sales-breakdown" value={breakdown} onChange={(e) => setBreakdown(e.target.value as typeof breakdown)}><option value="daily">Day</option><option value="cashiers">Cashier</option><option value="tills">Till</option><option value="locations">Location</option><option value="payments">Payment method</option><option value="categories">Category</option></select></div>
+      <div className="field" style={{ maxWidth: 280, marginBottom: 0 }}><label htmlFor="sales-breakdown">Break down by</label><select id="sales-breakdown" value={breakdown} onChange={(e) => setBreakdown(e.target.value as typeof breakdown)}><option value="daily">Day</option><option value="cashiers">Cashier</option><option value="tills">Till</option><option value="locations">Location</option><option value="payments">Payment method</option><option value="categories">Category</option><option value="brands">Brand</option></select></div>
     </div>
     <div className="panel" style={{ padding: 0, marginTop: '1rem', overflow: 'hidden' }}>
       <div style={{ padding: '1rem', borderBottom: '1px solid var(--line)' }}><strong>Sales by {dimensionLabel}</strong></div>
-      <ReportTable symbol={symbol} rows={rows} columns={category ? [
-        { key: 'category', label: 'Category' }, { key: 'units_sold', label: 'Units sold' }, { key: 'net_sales', label: 'Net sales', money: true }, { key: 'cost', label: 'COGS', money: true }, { key: 'gross_profit', label: 'Gross profit', money: true },
+      <ReportTable symbol={symbol} rows={rows} columns={productDimension ? [
+        { key: breakdown === 'brands' ? 'brand' : 'category', label: dimensionLabel[0].toUpperCase() + dimensionLabel.slice(1) }, { key: 'units_sold', label: 'Units sold' }, { key: 'net_sales', label: 'Net sales', money: true }, { key: 'cost', label: 'COGS', money: true }, { key: 'gross_profit', label: 'Gross profit', money: true },
       ] : [
         { key: breakdown === 'daily' ? 'date' : breakdown === 'cashiers' ? 'cashier' : breakdown === 'tills' ? 'till' : breakdown === 'locations' ? 'location' : 'payment_method', label: dimensionLabel[0].toUpperCase() + dimensionLabel.slice(1), render: breakdown === 'tills' ? (row) => `Till ${row.till}` : undefined },
         { key: 'sales_count', label: 'Sales' }, { key: 'gross_sales', label: 'Subtotal', money: true }, { key: 'discounts', label: 'Discounts', money: true }, { key: 'tax', label: 'Tax', money: true }, { key: 'refunds', label: 'Refunds', money: true }, { key: 'net_total', label: 'Net total', money: true }, { key: 'average_sale', label: 'Average sale', money: true },
@@ -189,10 +189,10 @@ function InventoryView({ bundle, symbol }: { bundle: ReportBundle; symbol: strin
   return <>
     <div className="page-grid report-kpis"><Metric label="Tracked products" value={String(bundle.inventory.length)} /><Metric label="At or below reorder level" value={String(low.length)} /><Metric label="Stock value" value={money(symbol, bundle.inventory.reduce((sum, row) => sum + Number(row.stock_value || 0), 0))} /></div>
     <div className="panel" style={{ padding: 0, marginTop: '1rem', overflow: 'hidden' }}><div style={{ padding: '1rem' }}><strong>Current stock by location</strong></div><ReportTable symbol={symbol} rows={bundle.inventory as unknown as ReportRow[]} columns={[
-      { key: 'product_id', label: 'ID' }, { key: 'name', label: 'Product' }, { key: 'category', label: 'Category' }, { key: 'location', label: 'Location' }, { key: 'quantity', label: 'On hand' }, { key: 'reorder_level', label: 'Reorder at' }, { key: 'cost_price', label: 'Unit cost', money: true }, { key: 'stock_value', label: 'Stock value', money: true }, { key: 'reorder_level', label: 'Status', render: (row) => Number(row.reorder_level) > 0 && Number(row.quantity) <= Number(row.reorder_level) ? 'REORDER' : 'OK' },
+      { key: 'product_id', label: 'ID' }, { key: 'name', label: 'Product' }, { key: 'brand', label: 'Brand' }, { key: 'category', label: 'Category' }, { key: 'location', label: 'Location' }, { key: 'quantity', label: 'On hand' }, { key: 'reorder_level', label: 'Reorder at' }, { key: 'cost_price', label: 'Unit cost', money: true }, { key: 'stock_value', label: 'Stock value', money: true }, { key: 'reorder_level', label: 'Status', render: (row) => Number(row.reorder_level) > 0 && Number(row.quantity) <= Number(row.reorder_level) ? 'REORDER' : 'OK' },
     ]} empty="No tracked inventory" /></div>
     <div className="panel" style={{ padding: 0, marginTop: '1rem', overflow: 'hidden' }}><div style={{ padding: '1rem' }}><strong>Stock movements in date range</strong></div><ReportTable symbol={symbol} rows={bundle.movements as unknown as ReportRow[]} columns={[
-      { key: 'date', label: 'Date', render: (row) => dateTime(row.date) }, { key: 'location_name', label: 'Location' }, { key: 'product_name', label: 'Product' }, { key: 'reference_type', label: 'Type' }, { key: 'change_qty', label: 'Change' }, { key: 'quantity_after', label: 'On hand' }, { key: 'value_change', label: 'Value change', money: true }, { key: 'reason', label: 'Reason' }, { key: 'user_name', label: 'Staff' },
+      { key: 'date', label: 'Date', render: (row) => dateTime(row.date) }, { key: 'location_name', label: 'Location' }, { key: 'product_name', label: 'Product' }, { key: 'brand', label: 'Brand' }, { key: 'reference_type', label: 'Type' }, { key: 'change_qty', label: 'Change' }, { key: 'quantity_after', label: 'On hand' }, { key: 'value_change', label: 'Value change', money: true }, { key: 'reason', label: 'Reason' }, { key: 'user_name', label: 'Staff' },
     ]} empty="No stock movements in this date range" /></div>
   </>;
 }

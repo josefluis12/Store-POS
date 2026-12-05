@@ -240,6 +240,7 @@ export async function initDatabase(filePath) {
       price REAL NOT NULL DEFAULT 0,
       cost_price REAL NOT NULL DEFAULT 0,
       cost_initialized INTEGER NOT NULL DEFAULT 0,
+      brand TEXT NOT NULL DEFAULT '',
       category TEXT NOT NULL DEFAULT '',
       quantity INTEGER NOT NULL DEFAULT 0,
       reorder_level INTEGER NOT NULL DEFAULT 0,
@@ -607,6 +608,7 @@ function migrateSchema() {
   db.prepare('UPDATE users SET perm_discounts = 1, perm_refunds = 1, perm_voids = 1, perm_approve_exceptions = 1 WHERE id = 1').run();
 
   const productCols = new Set(db.prepare('PRAGMA table_info(products)').all().map((c) => c.name));
+  if (!productCols.has('brand')) db.exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
   if (!productCols.has('reorder_level')) db.exec('ALTER TABLE products ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 0');
   if (!productCols.has('archived')) {
     db.exec('ALTER TABLE products ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
@@ -840,6 +842,7 @@ export function mapProduct(row) {
     price: row.price,
     cost_price: Number(row.cost_price) || 0,
     cost_initialized: !!row.cost_initialized,
+    brand: row.brand || '',
     archived: !!row.archived,
     sku: row.sku || '',
     barcode: row.barcode || '',

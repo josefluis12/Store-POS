@@ -33,6 +33,7 @@ export type Product = {
   can_delete?: boolean;
   sku: string;
   barcode: string;
+  brand: string;
   reserved?: number;
   total_quantity?: number;
   location_id?: number;
@@ -230,6 +231,7 @@ export type InventoryMovement = {
   id: number;
   product_id: number;
   product_name: string;
+  brand?: string;
   change_qty: number;
   quantity_after: number;
   reason: string;
@@ -247,6 +249,7 @@ export type InventoryMovement = {
 export type ProductProfitRow = {
   product_id: number;
   name: string;
+  brand: string;
   units_sold: number;
   units_returned: number;
   revenue: number;
@@ -279,13 +282,13 @@ export type ReportFilters = { location_id?: number; cashier_id?: number; till?: 
 export type SummaryReportRow = { sales_count: number; gross_sales: number; discounts: number; tax: number; total: number; refunds: number; net_total: number; average_sale: number; [key: string]: string | number };
 export type ReportBundle = {
   totals: { sales_count: number; gross_sales: number; discounts: number; tax: number; total: number; refunds: number; net_total: number; average_sale: number };
-  sales: { daily: SummaryReportRow[]; cashiers: SummaryReportRow[]; tills: SummaryReportRow[]; locations: SummaryReportRow[]; payments: SummaryReportRow[]; categories: { category: string; units_sold: number; net_sales: number; cost: number; gross_profit: number }[] };
+  sales: { daily: SummaryReportRow[]; cashiers: SummaryReportRow[]; tills: SummaryReportRow[]; locations: SummaryReportRow[]; payments: SummaryReportRow[]; categories: { category: string; units_sold: number; net_sales: number; cost: number; gross_profit: number }[]; brands: { brand: string; units_sold: number; net_sales: number; cost: number; gross_profit: number }[] };
   sessions: (RegisterSession & { location_name: string; cash_sales: number; card_sales: number; cash_refunds: number; card_refunds: number; cash_in: number; cash_out: number; transaction_count: number; expected_cash: number; variance: number | null })[];
   discounts: { sale_id: number; date: string; cashier: string; till: number; location: string; subtotal: number; discount: number; discount_reason: string; total: number; customer_name: string }[];
   approvals: { id: number; date: string; approver: string; action: string }[];
   returns: { id: number; sale_id: number; date: string; staff: string; reason: string; refund_amount: number; refund_method: string; restocked: boolean; quantity: number; till: number; location: string; customer: string }[];
   voids: { sale_id: number; date: string; staff: string; reason: string; refund_amount: number; refund_method: string; till: number; location: string; customer_name: string }[];
-  inventory: { product_id: number; name: string; category: string; cost_price: number; reorder_level: number; location_id: number; location: string; quantity: number; stock_value: number }[];
+  inventory: { product_id: number; name: string; brand: string; category: string; cost_price: number; reorder_level: number; location_id: number; location: string; quantity: number; stock_value: number }[];
   movements: InventoryMovement[];
   purchasing: { orders: { id: number; reference: string; supplier: string; location: string; status: string; created_at: string; ordered_units: number; received_units: number; pending_units: number; received_spend: number }[]; suppliers: { supplier: string; orders: number; ordered_units: number; received_units: number; pending_units: number; received_spend: number }[] };
   customers: { customer_id: number; customer: string; sales_count: number; total: number; refunds: number; net_total: number; discounts: number; tax: number; first_sale: string; last_sale: string }[];

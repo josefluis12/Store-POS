@@ -61,7 +61,7 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
   const locations = db.prepare('SELECT id, name FROM locations ORDER BY name').all();
   const cashiers = db.prepare('SELECT id, fullname AS name FROM users ORDER BY fullname').all();
   const tills = db.prepare('SELECT DISTINCT till FROM register_sessions UNION SELECT DISTINCT till FROM transactions ORDER BY till').all();
-  const products = db.prepare('SELECT id, name, category, cost_price, cost_initialized, stock, reorder_level FROM products').all();
+  const products = db.prepare('SELECT id, name, brand, category, cost_price, cost_initialized, stock, reorder_level FROM products').all();
   const productById = new Map(products.map((row) => [Number(row.id), row]));
   const totals = sales.reduce((out, row) => {
     out.sales_count += 1;
@@ -82,6 +82,7 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
   const byPayment = sumBy(sales, (row) => row.payment_type, (row) => ({ payment_type: Number(row.payment_type), payment_method: Number(row.payment_type) === 3 ? 'Card' : 'Cash' }));
 
   const categoryTotals = new Map();
+  const brandTotals = new Map();
   for (const sale of sales) {
     let items = [];
     try { items = JSON.parse(sale.items_json || '[]'); } catch { items = []; }
@@ -96,10 +97,21 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
       row.units_sold += quantity;
       row.sales += (Number(item.price) || 0) * quantity * factor;
       row.cost += (Number(item.cost_price ?? product?.cost_price) || 0) * quantity;
+
+      const brand = String(item.brand ?? product?.brand ?? '').trim() || 'Unbranded';
+      if (!brandTotals.has(brand)) brandTotals.set(brand, { brand, units_sold: 0, sales: 0, cost: 0 });
+      const brandRow = brandTotals.get(brand);
+      brandRow.units_sold += quantity;
+      brandRow.sales += (Number(item.price) || 0) * quantity * factor;
+      brandRow.cost += (Number(item.cost_price ?? product?.cost_price) || 0) * quantity;
     }
   }
   const byCategory = Array.from(categoryTotals.values()).map((row) => ({
     category: row.category, units_sold: row.units_sold, net_sales: round(row.sales), cost: round(row.cost),
+    gross_profit: round(row.sales - row.cost),
+  })).sort((a, b) => b.net_sales - a.net_sales);
+  const byBrand = Array.from(brandTotals.values()).map((row) => ({
+    brand: row.brand, units_sold: row.units_sold, net_sales: round(row.sales), cost: round(row.cost),
     gross_profit: round(row.sales - row.cost),
   })).sort((a, b) => b.net_sales - a.net_sales);
 
@@ -175,18 +187,19 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
   if (tillNumber) { voidsSql += ' AND t.till = ?'; voidParams.push(tillNumber); }
   const voids = db.prepare(`${voidsSql} ORDER BY t.voided_at DESC`).all(...voidParams);
 
-  let inventorySql = `SELECT p.id AS product_id, p.name, p.category, p.cost_price, p.reorder_level, l.id AS location_id, l.name AS location,
+  let inventorySql = `SELECT p.id AS product_id, p.name, p.brand, p.category, p.cost_price, p.reorder_level, l.id AS location_id, l.name AS location,
       COALESCE(b.quantity, 0) AS quantity, COALESCE(b.quantity, 0) * p.cost_price AS stock_value
     FROM products p CROSS JOIN locations l LEFT JOIN inventory_balances b ON b.product_id = p.id AND b.location_id = l.id
     WHERE p.stock = 1 AND p.archived = 0 AND l.active = 1`;
   const inventoryParams = [];
   if (locationId) { inventorySql += ' AND l.id = ?'; inventoryParams.push(locationId); }
   const inventory = db.prepare(`${inventorySql} ORDER BY l.name, p.name`).all(...inventoryParams);
-  let movementSql = 'SELECT * FROM inventory_movements WHERE date >= ? AND date <= ?';
+  let movementSql = `SELECT m.*, COALESCE(p.brand, '') AS brand FROM inventory_movements m
+    LEFT JOIN products p ON p.id = m.product_id WHERE m.date >= ? AND m.date <= ?`;
   const movementParams = [range.start, range.end];
   if (locationId) { movementSql += ' AND location_id = ?'; movementParams.push(locationId); }
   if (cashierId) { movementSql += ' AND user_id = ?'; movementParams.push(cashierId); }
-  const movements = db.prepare(`${movementSql} ORDER BY date DESC`).all(...movementParams);
+  const movements = db.prepare(`${movementSql} ORDER BY m.date DESC`).all(...movementParams);
 
   let ordersSql = `SELECT po.*, l.name AS location_name FROM purchase_orders po LEFT JOIN locations l ON l.id = po.location_id
     WHERE po.created_at >= ? AND po.created_at <= ?`;
@@ -230,7 +243,7 @@ router.get('/bundle', requirePerm('perm_reports'), (req, res) => {
   res.json({
     totals,
     sales: { daily: byDay, cashiers: byCashier.sort((a, b) => b.net_total - a.net_total), tills: byTill.sort((a, b) => b.net_total - a.net_total),
-      locations: byLocation.sort((a, b) => b.net_total - a.net_total), payments: byPayment.sort((a, b) => b.net_total - a.net_total), categories: byCategory },
+      locations: byLocation.sort((a, b) => b.net_total - a.net_total), payments: byPayment.sort((a, b) => b.net_total - a.net_total), categories: byCategory, brands: byBrand },
     sessions, discounts, approvals, returns, voids, inventory, movements, purchasing: { orders: orderRows, suppliers: Array.from(supplierTotals.values()).map((row) => ({ ...row, received_spend: round(row.received_spend) })) },
     customers: customerRows, locations, cashiers, tills: tills.map((row) => Number(row.till)),
   });

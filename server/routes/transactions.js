@@ -74,11 +74,12 @@ function buildSaleItems(requestedItems, db) {
     if (!Number.isInteger(id) || id < 1 || !Number.isInteger(quantity) || quantity < 1) {
       throw new Error('Sale quantities must be whole numbers greater than zero');
     }
-    const product = db.prepare('SELECT id, name, price, cost_price, cost_initialized, quantity, stock, archived FROM products WHERE id = ?').get(id);
+    const product = db.prepare('SELECT id, name, price, brand, cost_price, cost_initialized, quantity, stock, archived FROM products WHERE id = ?').get(id);
     if (!product || product.archived) throw new Error('A selected product is unavailable');
     return {
       id: product.id,
       name: product.name,
+      brand: product.brand || '',
       price: Number(product.price) || 0,
       quantity,
       stock: Number(product.stock) || 0,
@@ -230,6 +231,7 @@ router.get('/profit-report', requirePerm('perm_reports'), (req, res) => {
   let cost = 0;
   let missingCostItems = 0;
   const productTotals = new Map();
+  const currentBrandById = new Map(db.prepare('SELECT id, brand FROM products').all().map((row) => [Number(row.id), row.brand || '']));
   const dailyTotals = new Map();
   const dailyFor = (key) => {
     if (!dailyTotals.has(key)) dailyTotals.set(key, { date: key, revenue: 0, cost: 0, sales_count: 0, returns_count: 0 });
@@ -242,6 +244,7 @@ router.get('/profit-report', requirePerm('perm_reports'), (req, res) => {
       productTotals.set(key, {
         product_id: id,
         name: item.name || `Product ${id}`,
+        brand: item.brand ?? currentBrandById.get(id) ?? '',
         units_sold: 0,
         units_returned: 0,
         revenue: 0,
@@ -251,6 +254,7 @@ router.get('/profit-report', requirePerm('perm_reports'), (req, res) => {
     }
     const row = productTotals.get(key);
     if (!row.name && item.name) row.name = item.name;
+    if (!item.brand && !row.brand && currentBrandById.has(id)) row.brand = currentBrandById.get(id);
     return row;
   };
   let returnsSql = `SELECT r.*, t.items_json AS sale_items_json, t.discount AS sale_discount
@@ -462,6 +466,7 @@ router.post('/transactions/:transactionId/returns', requirePerm('perm_transactio
         lines.push({
           id: itemId,
           name: original.name,
+          brand: original.brand || '',
           price: Number(original.price) || 0,
           cost_price: Number(original.cost_price) || 0,
           cost_recorded: Boolean(original.cost_recorded ?? (original.cost_price != null)),

@@ -16,6 +16,7 @@ type Props = {
 const emptyProduct = {
   id: '',
   name: '',
+  brand: '',
   price: '',
   reorderLevel: '0',
   sku: '',
@@ -83,8 +84,8 @@ export default function CatalogView({
   const productOptions: SearchableOption[] = trackedProducts.map((product) => ({
     value: String(product.id),
     label: product.name,
-    detail: [product.sku && `SKU ${product.sku}`, product.barcode && `Barcode ${product.barcode}`, `ID ${product.id}`].filter(Boolean).join(' · '),
-    searchText: `${product.id} ${product.sku ?? ''} ${product.barcode ?? ''}`,
+    detail: [product.brand, product.sku && `SKU ${product.sku}`, product.barcode && `Barcode ${product.barcode}`, `ID ${product.id}`].filter(Boolean).join(' · '),
+    searchText: `${product.id} ${product.brand ?? ''} ${product.sku ?? ''} ${product.barcode ?? ''}`,
   }));
   const supplierOptions: SearchableOption[] = suppliers.map((supplier) => ({
     value: String(supplier.id),
@@ -109,12 +110,12 @@ export default function CatalogView({
     .filter((product) => product.stock)
     .filter((product) => {
       const query = productSearch.trim().toLowerCase();
-      return !query || `${product.name} ${product.sku || ''} ${product.barcode || ''} ${product.id}`.toLowerCase().includes(query);
+      return !query || `${product.name} ${product.brand || ''} ${product.sku || ''} ${product.barcode || ''} ${product.id}`.toLowerCase().includes(query);
     });
 
   const chooseMovementProduct = (product: Product) => {
     setMovementForm({ ...movementForm, productId: String(product.id), quantity: '', reason: '', unitCost: '' });
-    setProductSearch(product.name);
+    setProductSearch([product.brand, product.name].filter(Boolean).join(' '));
     setShowProductOptions(false);
     setHighlightedProduct(-1);
   };
@@ -336,6 +337,7 @@ export default function CatalogView({
     const fd = new FormData();
     fd.append('id', form.id);
     fd.append('name', form.name.trim());
+    fd.append('brand', form.brand.trim());
     fd.append('price', form.price || '0');
     fd.append('reorder_level', form.reorderLevel || '0');
     fd.append('sku', form.sku.trim());
@@ -393,6 +395,7 @@ export default function CatalogView({
     setForm({
       id: String(p.id),
       name: p.name,
+      brand: p.brand || '',
       price: String(p.price),
       reorderLevel: String(p.reorder_level || 0),
       sku: p.sku || '',
@@ -435,7 +438,7 @@ export default function CatalogView({
   const visible = list.filter(
     (p) =>
       !filter ||
-      `${p.name} ${p.category || ''} ${p.sku || ''} ${p.barcode || ''} ${p.id}`.toLowerCase().includes(filter.toLowerCase())
+      `${p.name} ${p.brand || ''} ${p.category || ''} ${p.sku || ''} ${p.barcode || ''} ${p.id}`.toLowerCase().includes(filter.toLowerCase())
   );
 
   const allVisibleSelected =
@@ -584,6 +587,10 @@ export default function CatalogView({
               />
             </div>
             <div className="field">
+              <label>Brand <span className="muted">(optional)</span></label>
+              <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Product brand" />
+            </div>
+            <div className="field">
               <label>Price</label>
               <input
                 type="number"
@@ -641,7 +648,7 @@ export default function CatalogView({
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                placeholder="Name, SKU, barcode, category, or ID"
+                placeholder="Name, brand, SKU, barcode, category, or ID"
               />
             </div>
             <div className="table-scroll"><table className="table">
@@ -659,6 +666,7 @@ export default function CatalogView({
                   <th />
                   <th>ID</th>
                   <th>Name</th>
+                  <th>Brand</th>
                   <th>SKU / Barcode</th>
                   <th>Price</th>
                   <th>Average cost</th>
@@ -705,6 +713,7 @@ export default function CatalogView({
                         {p.category || 'Uncategorized'}
                       </div>
                     </td>
+                    <td>{p.brand || '—'}</td>
                     <td>{p.sku || p.barcode ? <>{p.sku || '—'}<div className="muted">{p.barcode || ''}</div></> : '—'}</td>
                     <td>
                       {symbol}
