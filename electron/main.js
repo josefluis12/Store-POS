@@ -3,15 +3,19 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import os from 'os';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const execFileAsync = promisify(execFile);
 
 const isDev = !app.isPackaged;
 const PORT = 8001;
 
 let mainWindow = null;
 let stopServer = null;
+let receiptPrintQueue = Promise.resolve();
 
 function getUserDataPaths() {
   const root = path.join(app.getPath('userData'), 'POS');
@@ -68,6 +72,104 @@ function shouldStartServer(mode) {
     mode === 'Standalone Point of Sale' ||
     mode === 'Network Point of Sale Server'
   );
+}
+
+function parseCupsJobIds(output, printerName) {
+  const prefix = `${printerName}-`;
+  return new Set(String(output || '').split(/\r?\n/).flatMap((line) => {
+    const id = line.trim().split(/\s+/, 1)[0];
+    if (!id?.startsWith(prefix)) return [];
+    const jobId = id.slice(prefix.length);
+    return /^\d+$/.test(jobId) ? [jobId] : [];
+  }));
+}
+
+async function getCupsQueue(printerName) {
+  try {
+    const [active, completed] = await Promise.all([
+      execFileAsync('lpstat', ['-W', 'not-completed', '-o', printerName], { timeout: 2500 }),
+      execFileAsync('lpstat', ['-W', 'completed', '-o', printerName], { timeout: 2500 }),
+    ]);
+    return {
+      active: parseCupsJobIds(active.stdout, printerName),
+      completed: parseCupsJobIds(completed.stdout, printerName),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getWindowsPrintJobs() {
+  const script = 'Get-CimInstance -ClassName Win32_PrintJob | Select-Object Name,Document,JobStatus,Status | ConvertTo-Json -Compress';
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 3000, windowsHide: true });
+    const parsed = JSON.parse((stdout || '[]').replace(/^\uFEFF/, ''));
+    return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+  } catch {
+    return null;
+  }
+}
+
+function parseWindowsJobId(name) {
+  return String(name || '').match(/,\s*(\d+)\s*$/)?.[1] || '';
+}
+
+function windowsJobStatus(job) {
+  const status = `${job?.JobStatus || ''} ${job?.Status || ''}`.toLowerCase();
+  if (/error|offline|paper.?out|blocked|intervention|jam|not available/.test(status)) return 'failed';
+  return 'queued';
+}
+
+async function waitForReceiptQueue({ platform, printerName, before, jobTitle, timeoutMs = 4500 }) {
+  const deadline = Date.now() + timeoutMs;
+  let windowsJobSeen = null;
+  let cupsJobSeen = null;
+  while (Date.now() < deadline) {
+    if (platform === 'darwin' || platform === 'linux') {
+      const current = await getCupsQueue(printerName);
+      if (!current || !before) return { status: 'unknown', jobId: '' };
+      {
+        const completed = [...current.completed].filter((id) => !before.completed.has(id)).sort((a, b) => Number(b) - Number(a));
+        if (completed.length) return { status: 'completed', jobId: completed[0] };
+        const active = [...current.active].filter((id) => !before.active.has(id)).sort((a, b) => Number(b) - Number(a));
+        if (active.length) cupsJobSeen = { status: 'queued', jobId: active[0] };
+      }
+    } else if (platform === 'win32') {
+      const jobs = await getWindowsPrintJobs();
+      if (!jobs) return { status: 'unknown', jobId: '' };
+      {
+        const matching = jobs.find((job) => String(job.Document || '').includes(jobTitle));
+        if (matching) {
+          const jobId = parseWindowsJobId(matching.Name);
+          const status = windowsJobStatus(matching);
+          if (status === 'failed') return { status, jobId };
+          windowsJobSeen = { status, jobId };
+        } else if (windowsJobSeen) {
+          return { status: 'completed', jobId: windowsJobSeen.jobId };
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  return windowsJobSeen || cupsJobSeen || { status: 'unknown', jobId: '' };
+}
+
+async function getReceiptQueueStatus({ platform, printerName, jobId }) {
+  if (!printerName || !jobId) return { status: 'unknown', jobId: jobId || '' };
+  if (platform === 'darwin' || platform === 'linux') {
+    const queue = await getCupsQueue(printerName);
+    if (!queue) return { status: 'unknown', jobId };
+    if (queue.completed.has(String(jobId))) return { status: 'completed', jobId };
+    if (queue.active.has(String(jobId))) return { status: 'queued', jobId };
+    return { status: 'unknown', jobId };
+  }
+  if (platform === 'win32') {
+    const jobs = await getWindowsPrintJobs();
+    const job = jobs?.find((item) => parseWindowsJobId(item.Name) === String(jobId));
+    if (!jobs) return { status: 'unknown', jobId };
+    return job ? { status: windowsJobStatus(job), jobId } : { status: 'unknown', jobId };
+  }
+  return { status: 'unknown', jobId };
 }
 
 async function startApiServer(paths, mode) {
@@ -168,6 +270,64 @@ ipcMain.handle('get-api-info', () => {
     lanIp: getLanIp(),
     localServerRunning: shouldStartServer(config.mode),
   };
+});
+
+ipcMain.handle('print-receipt', (event, receiptRef = '') => {
+  const job = receiptPrintQueue.then(() => printReceiptFromQueue(event, receiptRef));
+  receiptPrintQueue = job.then(() => undefined, () => undefined);
+  return job;
+});
+
+async function printReceiptFromQueue(event, receiptRef) {
+  if (!mainWindow || event.sender !== mainWindow.webContents) {
+    return { success: false, status: 'failed', error: 'Receipt printing is unavailable.' };
+  }
+  const safeRef = String(receiptRef).replace(/[^a-zA-Z0-9-]/g, '').slice(0, 48) || 'receipt';
+  const jobTitle = `Store POS receipt ${safeRef}`;
+  const platform = process.platform;
+  let printerName = '';
+  let before = null;
+  let originalTitle = 'Store POS';
+  try {
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    printerName = printers.find((printer) => printer.isDefault)?.name || '';
+    if (printerName && (platform === 'darwin' || platform === 'linux')) {
+      before = await getCupsQueue(printerName);
+    }
+    originalTitle = mainWindow.webContents.getTitle() || originalTitle;
+    await mainWindow.webContents.executeJavaScript(`document.title = ${JSON.stringify(jobTitle)}`);
+  } catch {
+    /* The native print callback remains the fallback if queue inspection is unavailable. */
+  }
+  return new Promise((resolve) => {
+    mainWindow.webContents.print(
+      { silent: true, printBackground: true, margins: { marginType: 'none' }, ...(printerName ? { deviceName: printerName } : {}) },
+      async (success, failureReason) => {
+        try {
+          await mainWindow?.webContents.executeJavaScript(`document.title = ${JSON.stringify(originalTitle)}`);
+        } catch {
+          /* Ignore title restoration errors during shutdown. */
+        }
+        if (!success) {
+          resolve({ success: false, status: 'failed', printer: printerName, error: failureReason || 'The printer rejected the receipt.' });
+          return;
+        }
+        const queue = printerName
+          ? await waitForReceiptQueue({ platform, printerName, before, jobTitle })
+          : { status: 'unknown', jobId: '' };
+        resolve({ success: true, ...queue, printer: printerName });
+      }
+    );
+  });
+}
+
+ipcMain.handle('check-receipt-status', async (event, details = {}) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return { status: 'unknown' };
+  return getReceiptQueueStatus({
+    platform: process.platform,
+    printerName: String(details.printer || ''),
+    jobId: String(details.jobId || ''),
+  });
 });
 
 ipcMain.on('app-quit', () => {

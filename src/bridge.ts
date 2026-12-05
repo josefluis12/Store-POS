@@ -46,6 +46,8 @@ function browserFallback(): PosBridge {
       };
       return info;
     },
+    printReceipt: async () => ({ success: false, status: 'failed', error: 'Direct receipt printing is available in the Store POS desktop app.' }),
+    checkReceiptStatus: async () => ({ status: 'unknown' }),
     quit: () => {
       window.close();
     },

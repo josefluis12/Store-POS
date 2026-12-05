@@ -23,6 +23,17 @@ export type PosBridge = {
   setLocalConfig: (config: Partial<LocalConfig>) => Promise<LocalConfig>;
   getLanIp: () => Promise<string>;
   getApiInfo: () => Promise<ApiInfo>;
+  printReceipt: (receiptRef?: string) => Promise<{
+    success: boolean;
+    status?: 'queued' | 'completed' | 'failed' | 'unknown';
+    jobId?: string;
+    printer?: string;
+    error?: string;
+  }>;
+  checkReceiptStatus: (jobId: string, printer: string) => Promise<{
+    status: 'queued' | 'completed' | 'failed' | 'unknown';
+    jobId?: string;
+  }>;
   quit: () => void;
   reload: () => void;
 };

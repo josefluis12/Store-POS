@@ -7,9 +7,14 @@ import {
   Product,
   Settings,
   Transaction,
+  RegisterSession,
+  RegisterSummary,
   getUploadsBase,
 } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { getPosBridge } from '../bridge';
+import { buildReceiptText } from '../utils/receipt';
+import { Receipt, ReceiptOptions } from '../components/Receipt';
 import Modal from '../components/Modal';
 import PaymentPad from '../components/PaymentPad';
 import CustomerSelect from '../components/CustomerSelect';
@@ -22,6 +27,7 @@ type Props = {
   onRefresh: () => Promise<void>;
   holdCount: number;
   onHoldCount: (n: number) => void;
+  onOpenSession: () => void;
 };
 
 export default function TillView({
@@ -32,14 +38,18 @@ export default function TillView({
   onRefresh,
   holdCount,
   onHoldCount,
+  onOpenSession,
 }: Props) {
-  const { user, apiInfo } = useAuth();
+  const { user, apiInfo, hasPerm } = useAuth();
   const scanRef = useRef<HTMLInputElement>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [customerId, setCustomerId] = useState('0');
   const [discount, setDiscount] = useState(0);
+  const [discountReason, setDiscountReason] = useState('');
+  const [approvalUsername, setApprovalUsername] = useState('');
+  const [approvalPassword, setApprovalPassword] = useState('');
   const [activeHoldId, setActiveHoldId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showHolds, setShowHolds] = useState(false);
@@ -47,14 +57,31 @@ export default function TillView({
   const [showPay, setShowPay] = useState(false);
   const [paid, setPaid] = useState('');
   const [paymentType, setPaymentType] = useState(1);
+  const [receiptWidth, setReceiptWidth] = useState<58 | 80>(58);
   const [receipt, setReceipt] = useState('');
+  const [receiptDetails, setReceiptDetails] = useState<ReceiptOptions | null>(null);
+  const [register, setRegister] = useState<{ session: RegisterSession; summary: RegisterSummary } | null>(null);
+  const [registerLoaded, setRegisterLoaded] = useState(false);
+  const registerLoadId = useRef(0);
+  const [tillProducts, setTillProducts] = useState<Product[]>(products);
 
-  const symbol = settings?.symbol || '$';
+  const symbol = settings?.symbol || '₱';
   const taxRate = settings?.charge_tax ? Number(settings.percentage) || 0 : 0;
   const uploads = getUploadsBase();
+  const tillNumber = apiInfo?.till || settings?.till || 1;
+
+  const refreshRegister = async () => {
+    const loadId = ++registerLoadId.current;
+    const result = await api.getRegisterCurrent(tillNumber);
+    if (loadId === registerLoadId.current) {
+      setRegister(result.session && result.summary ? { session: result.session, summary: result.summary } : null);
+      setRegisterLoaded(true);
+    }
+    return result;
+  };
 
   const refreshHolds = async () => {
-    const list = await api.getOnHold();
+    const list = await api.getOnHold(register?.session.location_id || 1);
     setHolds(list);
     onHoldCount(list.length);
   };
@@ -63,6 +90,18 @@ export default function TillView({
     refreshHolds().catch(() => undefined);
     scanRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    setRegisterLoaded(false);
+    refreshRegister().catch((err) => { setRegisterLoaded(true); setError(err.message); });
+  }, [tillNumber]);
+
+  useEffect(() => {
+    if (register?.session.location_id) {
+      api.getProducts(register.session.location_id).then(setTillProducts).catch((err) => setError(err.message));
+      refreshHolds().catch(() => undefined);
+    } else setTillProducts(products);
+  }, [register?.session.location_id, products]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,31 +124,38 @@ export default function TillView({
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
     // While typing a barcode, keep the grid browsable by category only if empty query feels better
-    return products.filter((p) => {
+    return tillProducts.filter((p) => !p.archived).filter((p) => {
       const catOk = categoryFilter === 'all' || p.category === categoryFilter;
       if (!q) return catOk;
       return (
         catOk &&
-        (p.name.toLowerCase().includes(q) || String(p.id).includes(q))
+        (p.name.toLowerCase().includes(q) || String(p.id).includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q))
       );
     });
-  }, [products, query, categoryFilter]);
+  }, [tillProducts, query, categoryFilter]);
 
-  const subtotal = cart.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const subtotal = Math.round(cart.reduce((sum, i) => sum + i.price * i.quantity, 0) * 100) / 100;
   const afterDiscount = Math.max(0, subtotal - (Number(discount) || 0));
-  const tax = afterDiscount * (taxRate / 100);
-  const total = afterDiscount + tax;
+  const tax = Math.round(afterDiscount * taxRate) / 100;
+  const total = Math.round((afterDiscount + tax) * 100) / 100;
   const itemCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
   const stockLabel = (p: Product) => {
     if (!p.stock) return { text: 'No stock limit', className: 'stock-badge' };
-    if (p.quantity <= 0) return { text: 'Out of stock', className: 'stock-badge out' };
-    if (p.quantity <= 5) return { text: `${p.quantity} left`, className: 'stock-badge low' };
-    return { text: `${p.quantity} in stock`, className: 'stock-badge' };
+    const available = p.quantity - Number(p.reserved || 0);
+    if (available <= 0) return { text: 'Reserved / out of stock', className: 'stock-badge out' };
+    if (p.reorder_level > 0 && available <= p.reorder_level) return { text: `${available} available · reorder`, className: 'stock-badge low' };
+    return { text: `${available} in stock`, className: 'stock-badge' };
   };
 
   const addToCart = (product: Product) => {
-    if (product.stock && product.quantity <= 0) {
+    if (product.archived) {
+      setError(`${product.name} is archived and cannot be sold`);
+      return;
+    }
+    const ownHoldQty = activeHoldId ? Number(holds.find((hold) => hold.id === activeHoldId)?.items.find((item) => item.id === product.id)?.quantity || 0) : 0;
+    const available = product.quantity - Number(product.reserved || 0) + ownHoldQty;
+    if (product.stock && available <= 0) {
       setError(`${product.name} is out of stock`);
       return;
     }
@@ -117,8 +163,8 @@ export default function TillView({
     setCart((prev) => {
       const existing = prev.find((i) => i.id === product.id);
       if (existing) {
-        if (product.stock && existing.quantity >= product.quantity) {
-          setError(`Only ${product.quantity} available for ${product.name}`);
+        if (product.stock && existing.quantity >= available) {
+          setError(`Only ${available} available for ${product.name}`);
           return prev;
         }
         return prev.map((i) =>
@@ -132,7 +178,7 @@ export default function TillView({
           name: product.name,
           price: Number(product.price),
           quantity: 1,
-          stock: product.quantity,
+          stock: available,
         },
       ];
     });
@@ -149,6 +195,9 @@ export default function TillView({
   const clearCart = () => {
     setCart([]);
     setDiscount(0);
+    setDiscountReason('');
+    setApprovalUsername('');
+    setApprovalPassword('');
     setActiveHoldId(null);
     setCustomerId('0');
     setError(null);
@@ -168,8 +217,8 @@ export default function TillView({
       }
       // fallback local match by id or exact name
       const local =
-        products.find((p) => String(p.id) === code) ||
-        products.find((p) => p.name.toLowerCase() === code.toLowerCase());
+        tillProducts.find((p) => String(p.id) === code || p.sku === code || p.barcode === code) ||
+        tillProducts.find((p) => p.name.toLowerCase() === code.toLowerCase());
       if (local) {
         addToCart(local);
         setQuery('');
@@ -193,6 +242,8 @@ export default function TillView({
       user: user?.fullname || '',
       till: apiInfo?.till || settings?.till || 1,
       discount: Number(discount) || 0,
+      discount_reason: discount > 0 ? discountReason.trim() : '',
+      ...(Number(discount) > 0 && !hasPerm('perm_discounts') ? { approval: { username: approvalUsername, password: approvalPassword } } : {}),
       subtotal,
       tax,
       total,
@@ -214,6 +265,8 @@ export default function TillView({
         await api.createTransaction(body);
       }
       clearCart();
+      await onRefresh();
+      await refreshRegister();
       await refreshHolds();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not hold sale');
@@ -221,6 +274,10 @@ export default function TillView({
   };
 
   const openPay = () => {
+    if (!register?.session) {
+      setError('Open this till’s register before taking payment');
+      return;
+    }
     // Cash starts empty so the numpad builds the tendered amount (not appends to total).
     setPaid('');
     setPaymentType(1);
@@ -240,6 +297,10 @@ export default function TillView({
   };
 
   const completeSale = async () => {
+    if (!register?.session) {
+      setError('Open this till’s register before completing a sale');
+      return;
+    }
     const paidNum = parseFloat(paid) || 0;
     if (paidNum + 0.0001 < total) {
       setError('Amount tendered is less than total');
@@ -247,41 +308,67 @@ export default function TillView({
     }
     const changeAmt = Math.max(0, paidNum - total);
     const body = buildTransaction(1, paidNum, changeAmt);
+    const receiptOptions: ReceiptOptions = {
+      items: cart,
+      symbol,
+      settings,
+      customer: body.customer_name,
+      subtotal,
+      tax,
+      taxRate,
+      discount: Number(discount) || 0,
+      total,
+      paid: paidNum,
+      change: changeAmt,
+      paymentType,
+      till: apiInfo?.till || settings?.till || 1,
+      cashier: user?.fullname || '',
+      date: body.date,
+      widthMm: receiptWidth,
+    };
+    const receiptText = buildReceiptText({
+      items: cart, symbol, store: settings?.store, addressOne: settings?.address_one,
+      addressTwo: settings?.address_two, contact: settings?.contact, footer: settings?.footer,
+      customer: body.customer_name, subtotal, tax, taxRate, discount: Number(discount) || 0,
+      total, paid: paidNum, change: changeAmt, paymentType,
+      till: apiInfo?.till || settings?.till || 1, cashier: user?.fullname || '', date: body.date,
+    });
     try {
+      let transactionId: number;
       if (activeHoldId) {
-        await api.updateTransaction({ ...body, _id: activeHoldId, ref_number: '' });
+        await api.updateTransaction({ ...body, receipt_text: receiptText, _id: activeHoldId, ref_number: '' });
+        transactionId = activeHoldId;
       } else {
-        await api.createTransaction(body);
+        const created = await api.createTransaction({ ...body, receipt_text: receiptText });
+        transactionId = created.id;
       }
-      const lines = [
-        settings?.store || 'Store POS',
-        settings?.address_one || '',
-        settings?.contact || '',
-        '--------------------------------',
-        ...cart.map(
-          (i) =>
-            `${i.quantity} x ${i.name}`.padEnd(22) +
-            `${symbol}${(i.price * i.quantity).toFixed(2)}`
-        ),
-        '--------------------------------',
-        `Subtotal ${symbol}${subtotal.toFixed(2)}`,
-        taxRate ? `Tax ${taxRate}% ${symbol}${tax.toFixed(2)}` : '',
-        discount ? `Discount -${symbol}${Number(discount).toFixed(2)}` : '',
-        `TOTAL ${symbol}${total.toFixed(2)}`,
-        `${paymentType === 3 ? 'Card' : 'Cash'} ${symbol}${paidNum.toFixed(2)}`,
-        `Change ${symbol}${changeAmt.toFixed(2)}`,
-        `Till ${apiInfo?.till || 1} · ${user?.fullname || ''}`,
-        settings?.footer || 'Thank you',
-        new Date().toLocaleString(),
-      ]
-        .filter(Boolean)
-        .join('\n');
-      setReceipt(lines);
+      setReceipt(receiptText);
+      setReceiptDetails({ ...receiptOptions, transactionId });
       clearCart();
       setShowPay(false);
       await onRefresh();
+      await refreshRegister();
       await refreshHolds();
-      setTimeout(() => window.print(), 150);
+      setTimeout(async () => {
+        try {
+          const result = await getPosBridge().printReceipt(`SALE-${transactionId}`);
+          if (!result.success) {
+            await api.recordReceiptPrintStatus(transactionId, receiptText, 'failed', result.jobId || '', result.printer || '').catch(() => undefined);
+            setError(`Sale completed. ${result.error || 'Receipt could not be sent to the printer.'}`);
+          } else {
+            try {
+              const status = result.status || 'unknown';
+              await api.recordReceiptPrintStatus(transactionId, receiptText, status, result.jobId || '', result.printer || '');
+              if (status === 'unknown') setError('Receipt was sent to the print system, but the queue status could not be confirmed. Check the printer queue.');
+              if (status === 'failed') setError('The printer queue reports that the receipt job failed. Check the printer and try again.');
+            } catch {
+              setError('Receipt was sent to the printer, but its status could not be saved.');
+            }
+          }
+        } catch {
+          setError('Sale completed, but the receipt could not be sent to the printer.');
+        }
+      }, 150);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sale failed');
     }
@@ -304,6 +391,7 @@ export default function TillView({
   const discardHold = async (id: number) => {
     if (!confirm('Delete this held sale?')) return;
     await api.deleteTransaction(id);
+    await onRefresh();
     await refreshHolds();
   };
 
@@ -315,6 +403,13 @@ export default function TillView({
           <button type="button" className="btn btn-ghost" onClick={() => setError(null)}>
             dismiss
           </button>
+        </div>
+      )}
+
+      {registerLoaded && !register && hasPerm('perm_transactions') && (
+        <div className="notice" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <span>Register closed. Open a current session before taking payments.</span>
+          <button type="button" className="btn btn-ghost" onClick={onOpenSession}>Open Current session</button>
         </div>
       )}
 
@@ -446,6 +541,25 @@ export default function TillView({
                 onChange={(e) => setDiscount(Number(e.target.value))}
               />
             </div>
+            {discount > 0 && !hasPerm('perm_discounts') && (
+              <div className="notice" style={{ marginTop: '0.5rem' }}>
+                Manager approval is required for this discount.
+                <div className="field" style={{ marginTop: '0.5rem' }}>
+                  <label>Manager username</label>
+                  <input autoComplete="username" value={approvalUsername} onChange={(e) => setApprovalUsername(e.target.value)} />
+                </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label>Manager password</label>
+                  <input type="password" autoComplete="current-password" value={approvalPassword} onChange={(e) => setApprovalPassword(e.target.value)} />
+                </div>
+              </div>
+            )}
+            {discount > 0 && (
+              <div className="field" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
+                <label>Discount reason (optional)</label>
+                <input value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} placeholder="Promotion, service recovery…" />
+              </div>
+            )}
             <div className="row">
               <span>
                 {itemCount} item{itemCount === 1 ? '' : 's'}
@@ -484,7 +598,7 @@ export default function TillView({
               type="button"
               className="btn btn-primary btn-lg pay"
               onClick={openPay}
-              disabled={!cart.length}
+              disabled={!cart.length || !register}
             >
               Charge {symbol}
               {total.toFixed(2)}
@@ -494,9 +608,9 @@ export default function TillView({
         </section>
       </div>
 
-      <pre id="receipt-print" className="receipt" style={{ display: receipt ? 'block' : 'none' }}>
-        {receipt}
-      </pre>
+      <div id="receipt-print" className="receipt-print-target" style={{ display: receipt ? 'block' : 'none' }}>
+        {receiptDetails && <Receipt options={receiptDetails} />}
+      </div>
 
       <Modal
         title="Payment"
@@ -508,7 +622,7 @@ export default function TillView({
             <button type="button" className="btn" onClick={() => setShowPay(false)}>
               Cancel
             </button>
-            <button type="button" className="btn btn-primary" onClick={completeSale}>
+            <button type="button" className="btn btn-primary" onClick={completeSale} disabled={!register}>
               Pay
             </button>
           </>
@@ -527,6 +641,13 @@ export default function TillView({
           >
             <option value={1}>Cash</option>
             <option value={3}>Card</option>
+          </select>
+        </div>
+        <div className="field">
+          <label>Receipt paper</label>
+          <select value={receiptWidth} onChange={(event) => setReceiptWidth(Number(event.target.value) as 58 | 80)}>
+            <option value={58}>58 mm thermal</option>
+            <option value={80}>80 mm thermal</option>
           </select>
         </div>
         <div className="pay-due">

@@ -68,15 +68,20 @@ router.post('/post', requirePerm('perm_users'), (req, res) => {
     perm_products: body.perm_products ? 1 : 0,
     perm_categories: body.perm_categories ? 1 : 0,
     perm_transactions: body.perm_transactions ? 1 : 0,
+    perm_reports: body.perm_reports ? 1 : 0,
     perm_users: body.perm_users ? 1 : 0,
     perm_settings: body.perm_settings ? 1 : 0,
+    perm_discounts: body.perm_discounts ? 1 : 0,
+    perm_refunds: body.perm_refunds ? 1 : 0,
+    perm_voids: body.perm_voids ? 1 : 0,
+    perm_approve_exceptions: body.perm_approve_exceptions ? 1 : 0,
   };
 
   if (!body.id) {
     const result = getDb()
       .prepare(
-        `INSERT INTO users (username, password, fullname, perm_products, perm_categories, perm_transactions, perm_users, perm_settings)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (username, password, fullname, perm_products, perm_categories, perm_transactions, perm_reports, perm_users, perm_settings, perm_discounts, perm_refunds, perm_voids, perm_approve_exceptions)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         body.username,
@@ -85,8 +90,13 @@ router.post('/post', requirePerm('perm_users'), (req, res) => {
         perms.perm_products,
         perms.perm_categories,
         perms.perm_transactions,
+        perms.perm_reports,
         perms.perm_users,
-        perms.perm_settings
+        perms.perm_settings,
+        perms.perm_discounts,
+        perms.perm_refunds,
+        perms.perm_voids,
+        perms.perm_approve_exceptions
       );
     const row = getDb().prepare('SELECT * FROM users WHERE id = ?').get(result.lastInsertRowid);
     return res.json(mapUser(row));
@@ -97,7 +107,8 @@ router.post('/post', requirePerm('perm_users'), (req, res) => {
     getDb()
       .prepare(
         `UPDATE users SET username = ?, password = ?, fullname = ?,
-         perm_products = ?, perm_categories = ?, perm_transactions = ?, perm_users = ?, perm_settings = ?
+         perm_products = ?, perm_categories = ?, perm_transactions = ?, perm_reports = ?, perm_users = ?, perm_settings = ?,
+         perm_discounts = ?, perm_refunds = ?, perm_voids = ?, perm_approve_exceptions = ?
          WHERE id = ?`
       )
       .run(
@@ -107,15 +118,18 @@ router.post('/post', requirePerm('perm_users'), (req, res) => {
         perms.perm_products,
         perms.perm_categories,
         perms.perm_transactions,
+        perms.perm_reports,
         perms.perm_users,
         perms.perm_settings,
+        perms.perm_discounts, perms.perm_refunds, perms.perm_voids, perms.perm_approve_exceptions,
         id
       );
   } else {
     getDb()
       .prepare(
         `UPDATE users SET username = ?, fullname = ?,
-         perm_products = ?, perm_categories = ?, perm_transactions = ?, perm_users = ?, perm_settings = ?
+         perm_products = ?, perm_categories = ?, perm_transactions = ?, perm_reports = ?, perm_users = ?, perm_settings = ?,
+         perm_discounts = ?, perm_refunds = ?, perm_voids = ?, perm_approve_exceptions = ?
          WHERE id = ?`
       )
       .run(
@@ -124,8 +138,10 @@ router.post('/post', requirePerm('perm_users'), (req, res) => {
         perms.perm_products,
         perms.perm_categories,
         perms.perm_transactions,
+        perms.perm_reports,
         perms.perm_users,
         perms.perm_settings,
+        perms.perm_discounts, perms.perm_refunds, perms.perm_voids, perms.perm_approve_exceptions,
         id
       );
   }

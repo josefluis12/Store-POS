@@ -10,7 +10,9 @@ import {
 import { useAuth } from '../context/AuthContext';
 import AppShell, { NavView } from '../layout/AppShell';
 import TillView from './TillView';
+import CurrentSessionView from './CurrentSessionView';
 import CatalogView from './CatalogView';
+import ReportsView from './ReportsView';
 import SettingsView from './SettingsView';
 import TransactionsModal from '../components/TransactionsModal';
 
@@ -25,7 +27,7 @@ export default function PosPage() {
   const [holdCount, setHoldCount] = useState(0);
   const [todayTotal, setTodayTotal] = useState(0);
 
-  const symbol = settings?.symbol || '$';
+  const symbol = settings?.symbol || '₱';
 
   const loadAll = async () => {
     const [p, c, cust, s] = await Promise.all([
@@ -50,7 +52,13 @@ export default function PosPage() {
           till: 0,
           status: 1,
         });
-        setTodayTotal(sales.reduce((sum: number, t: Transaction) => sum + Number(t.total || 0), 0));
+        setTodayTotal(
+          sales.reduce(
+            (sum: number, t: Transaction) =>
+              sum + Number(t.total || 0) - Number(t.returned_total || 0),
+            0
+          )
+        );
       } catch {
         /* cashiers without perm already filtered */
       }
@@ -81,8 +89,12 @@ export default function PosPage() {
         return settings?.store ? `${settings.store} · Till` : 'Till';
       case 'catalog':
         return 'Catalog';
+      case 'session':
+        return 'Current session';
       case 'sales':
         return 'Sales history';
+      case 'reports':
+        return 'Reports';
       case 'customers':
         return 'Customers';
       case 'team':
@@ -129,8 +141,11 @@ export default function PosPage() {
           holdCount={holdCount}
           onHoldCount={setHoldCount}
           onRefresh={loadAll}
+          onOpenSession={() => setView('session')}
         />
       )}
+
+      {view === 'session' && <CurrentSessionView settings={settings} />}
 
       {view === 'catalog' && (
         <CatalogView
@@ -148,8 +163,13 @@ export default function PosPage() {
           embedded
           open
           symbol={symbol}
+          settings={settings}
           onClose={() => setView('till')}
         />
+      )}
+
+      {view === 'reports' && hasPerm('perm_reports') && (
+        <ReportsView symbol={symbol} />
       )}
 
       {view === 'customers' && (
@@ -319,8 +339,13 @@ function UsersPanel() {
     perm_products: true,
     perm_categories: true,
     perm_transactions: true,
+    perm_reports: false,
     perm_users: false,
     perm_settings: false,
+    perm_discounts: false,
+    perm_refunds: false,
+    perm_voids: false,
+    perm_approve_exceptions: false,
   });
   const [error, setError] = useState<string | null>(null);
 
@@ -351,8 +376,13 @@ function UsersPanel() {
         perm_products: true,
         perm_categories: true,
         perm_transactions: true,
+        perm_reports: false,
         perm_users: false,
         perm_settings: false,
+        perm_discounts: false,
+        perm_refunds: false,
+        perm_voids: false,
+        perm_approve_exceptions: false,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
@@ -391,8 +421,13 @@ function UsersPanel() {
             ['perm_products', 'Catalog products'],
             ['perm_categories', 'Categories'],
             ['perm_transactions', 'Sales history'],
+            ['perm_reports', 'Reports (profitability)'],
             ['perm_users', 'Team'],
             ['perm_settings', 'Settings'],
+            ['perm_discounts', 'Apply discounts'],
+            ['perm_refunds', 'Process refunds'],
+            ['perm_voids', 'Void sales'],
+            ['perm_approve_exceptions', 'Approve manager exceptions'],
           ] as const
         ).map(([key, label]) => (
           <label
@@ -438,8 +473,13 @@ function UsersPanel() {
                         perm_products: !!u.perm_products,
                         perm_categories: !!u.perm_categories,
                         perm_transactions: !!u.perm_transactions,
+                        perm_reports: !!u.perm_reports,
                         perm_users: !!u.perm_users,
                         perm_settings: !!u.perm_settings,
+                        perm_discounts: !!u.perm_discounts,
+                        perm_refunds: !!u.perm_refunds,
+                        perm_voids: !!u.perm_voids,
+                        perm_approve_exceptions: !!u.perm_approve_exceptions,
                       })
                     }
                   >

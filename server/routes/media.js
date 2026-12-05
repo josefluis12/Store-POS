@@ -11,6 +11,7 @@ function getPexelsKey() {
 }
 
 function mapMedia(row) {
+  if (!row) throw new Error('Image was uploaded, but its library record could not be loaded');
   return {
     id: row.id,
     filename: row.filename,
@@ -57,15 +58,15 @@ export default function mediaRouter(uploadsPath) {
     if (!req.file) {
       return res.status(400).json({ error: 'No image uploaded' });
     }
-    const result = getDb()
+    getDb()
       .prepare(
         `INSERT INTO media_library (filename, source, photographer, alt, created_at)
          VALUES (?, 'upload', '', ?, ?)`
       )
       .run(req.file.filename, req.body?.alt || '', new Date().toISOString());
     const row = getDb()
-      .prepare('SELECT * FROM media_library WHERE id = ?')
-      .get(result.lastInsertRowid);
+      .prepare('SELECT * FROM media_library WHERE filename = ?')
+      .get(req.file.filename);
     res.json(mapMedia(row));
   });
 

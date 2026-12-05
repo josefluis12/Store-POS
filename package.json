@@ -12,7 +12,10 @@
     "start": "electron .",
     "preview": "vite preview",
     "smoke": "node scripts/smoke-api.mjs && node scripts/smoke-lan.mjs",
-    "dist": "vite build && electron-builder --win"
+    "dist": "vite build && electron-builder --win",
+    "dist:mac": "vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac",
+    "dist:mac:x64": "vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --x64",
+    "dist:mac:arm64": "vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64"
   },
   "build": {
     "appId": "com.storepos.app",
@@ -54,6 +57,14 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico"
+    },
+    "mac": {
+      "category": "public.app-category.business",
+      "icon": "build/icon.icns",
+      "target": [
+        "dmg",
+        "zip"
+      ]
     }
   },
   "dependencies": {

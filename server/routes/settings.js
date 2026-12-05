@@ -2,11 +2,44 @@ import { Router } from 'express';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
-import { getDb, mapSettings } from '../db.js';
+import { createDatabaseBackup, getDb, listDatabaseBackups, mapSettings, readDatabaseBackup, restoreDatabaseBackup } from '../db.js';
 import { requirePerm } from '../auth.js';
 
 export default function settingsRouter(uploadsPath) {
   const router = Router();
+
+  router.get('/backups', requirePerm('perm_settings'), (_req, res) => {
+    res.json(listDatabaseBackups());
+  });
+
+  router.post('/backups', requirePerm('perm_settings'), (_req, res) => {
+    const name = createDatabaseBackup();
+    res.status(201).json({ ok: true, name, backups: listDatabaseBackups() });
+  });
+
+  router.get('/backups/:name/download', requirePerm('perm_settings'), (req, res) => {
+    try {
+      const name = String(req.params.name || '');
+      res.type('application/octet-stream').attachment(name).send(readDatabaseBackup(name));
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Backup file not found' });
+    }
+  });
+
+  router.post('/backups/restore', requirePerm('perm_settings'), (req, res) => {
+    try {
+      restoreDatabaseBackup(String(req.body?.name || ''));
+      res.json({ ok: true, message: 'Backup restored. Reload the POS to use restored data.' });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not restore backup' });
+    }
+  });
+
+  router.get('/audit', requirePerm('perm_settings'), (req, res) => {
+    const limit = Math.max(1, Math.min(2000, parseInt(String(req.query.limit || 500), 10) || 500));
+    const rows = getDb().prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit);
+    res.json(rows);
+  });
 
   const storage = multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadsPath),
@@ -49,7 +82,7 @@ export default function settingsRouter(uploadsPath) {
         address_two: body.address_two ?? existing?.address_two ?? '',
         contact: body.contact ?? existing?.contact ?? '',
         tax: body.tax ?? existing?.tax ?? '',
-        symbol: body.symbol ?? existing?.symbol ?? '$',
+        symbol: body.symbol ?? existing?.symbol ?? '₱',
         percentage: parseFloat(body.percentage ?? existing?.percentage ?? 0) || 0,
         charge_tax: body.charge_tax === 'on' || body.charge_tax === true || body.charge_tax === 1 || body.charge_tax === '1' ? 1 : 0,
         footer: body.footer ?? existing?.footer ?? '',
